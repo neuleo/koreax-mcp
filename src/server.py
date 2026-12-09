@@ -236,14 +236,17 @@ async def koreax_list_filter_options(
 
 
 @app.tool()
-async def koreax_get_car_details(car_id: str) -> str:
+async def koreax_get_car_details(car_id: str, include_history: bool = True) -> str:
     """
     Ruft alle Fahrzeugdetails zu einer car_id von koreax.de ab:
     deutscher Endpreis (zugelassen in Deutschland in EUR), Leistung (PS/kW), Hubraum,
-    Laufleistung, Erstzulassung, Farbe, Sitzplätze, vollständige Ausstattungsliste
-    auf Deutsch sowie kategorisierte Foto-URLs (OUTER, INNER, OPTION).
+    Laufleistung, Erstzulassung, VIN, Farbe, Sitzplätze, vollständige Ausstattungsliste
+    auf Deutsch, kategorisierte Foto-URLs (OUTER, INNER, OPTION) sowie (bei include_history=True)
+    die komplette Vorschaden- und Inspektionshistorie (einzelne Unfallschäden inkl.
+    Teile-/Lohn-/Lackierkosten in EUR, betroffene/getauschte Karosserieteile,
+    Totalschaden-/Flutschaden-/Mietwagen-Status, Halterwechsel).
     """
-    detail = await client.get_detail(car_id=car_id)
+    detail = await client.get_detail(car_id=car_id, include_history=include_history)
     if not detail:
         return json.dumps({"error": f"Fahrzeug {car_id} nicht gefunden."}, ensure_ascii=False)
     return json.dumps(detail.model_dump(), ensure_ascii=False, indent=2)
@@ -267,7 +270,7 @@ async def koreax_get_car_images(
     - max_images: Maximale Anzahl Bilder (Standard 8, max. 16).
     - include_mcp_images: True hängt Base64-JPEGs direkt als MCP ImageContent an.
     """
-    detail = await client.get_detail(car_id=car_id)
+    detail = await client.get_detail(car_id=car_id, include_history=False)
     if not detail:
         return [TextContent(type="text", text=json.dumps({"error": f"Fahrzeug {car_id} nicht gefunden."}))]
 

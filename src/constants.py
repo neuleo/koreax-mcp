@@ -353,6 +353,63 @@ RESERVED_PRICES: list[int] = [
     1111, 1234, 2222, 3333, 4444, 5555, 6666, 7777, 8888, 9999,
 ]
 
+INSPECTION_PARTS_KR_TO_DE: dict[str, str] = {
+    "후드": "Motorhaube",
+    "프론트 휀더(좌)": "Kotflügel vorne links",
+    "프론트 휀더(우)": "Kotflügel vorne rechts",
+    "프론트 도어(좌)": "Vordertür links",
+    "프론트 도어(우)": "Vordertür rechts",
+    "리어 도어(좌)": "Hintertür links",
+    "리어 도어(우)": "Hintertür rechts",
+    "트렁크 리드": "Heckklappe / Kofferraumdeckel",
+    "라디에이터 서포트": "Schlossträger / Kühlerträger",
+    "쿼터 패널(좌)": "Seitenwand hinten links",
+    "쿼터 패널(우)": "Seitenwand hinten rechts",
+    "루프 패널": "Dachhaut",
+    "사이드 실 패널(좌)": "Seitenschweller links",
+    "사이드 실 패널(우)": "Seitenschweller rechts",
+    "프론트 패널": "Frontblech",
+    "크로스 멤버": "Querträger",
+    "인사이드 패널(좌)": "Radhaus / Innenblech links",
+    "인사이드 패널(우)": "Radhaus / Innenblech rechts",
+    "사이드 멤버(좌)": "Längsträger links",
+    "사이드 멤버(우)": "Längsträger rechts",
+    "휠하우스(좌)": "Radhaus vorne links",
+    "휠하우스(우)": "Radhaus vorne rechts",
+    "필러 패널 A(좌)": "A-Säule links",
+    "필러 패널 A(우)": "A-Säule rechts",
+    "필러 패널 B(좌)": "B-Säule links",
+    "필러 패널 B(우)": "B-Säule rechts",
+    "필러 패널 C(좌)": "C-Säule links",
+    "필러 패널 C(우)": "C-Säule rechts",
+    "패키지 트레이": "Hutablage / Heckblech",
+    "트렁크 플로어": "Kofferraumboden",
+    "리어 패널": "Heckabschlussblech",
+    "대쉬 패널": "Spritzwand",
+    "플로어 패널": "Bodenblech",
+}
+
+INSPECTION_STATUS_KR_TO_DE: dict[str, str] = {
+    "X": "Ausgetauscht (Ersatzteil)",
+    "W": "Blecharbeit / Geschweißt",
+    "C": "Korrosion / Rost",
+    "A": "Kratzer",
+    "U": "Delle / Unebenheit",
+    "T": "Beschädigt",
+    "교환": "Ausgetauscht (Ersatzteil)",
+    "판금/용접": "Blecharbeit / Geschweißt",
+    "부식": "Korrosion / Rost",
+    "흠집": "Kratzer",
+    "요철": "Delle / Unebenheit",
+    "손상": "Beschädigt",
+}
+
+ACCIDENT_TYPE_MAP: dict[str, str] = {
+    "1": "Eigenschaden (Kasko)",
+    "2": "Fremdschaden (Gegner-Versicherung)",
+    "3": "Haftpflichtschaden (Gegner)",
+}
+
 
 def resolve_manufacturer(name: str) -> str:
     s = (name or "").strip()

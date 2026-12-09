@@ -14,9 +14,17 @@ from typing import Any, Optional
 import httpx
 from PIL import Image
 
+from urllib.parse import quote
+
 from .constants import SORT_OPTIONS
 from .models import KoreaxCachedImage, KoreaxCarDetail, KoreaxCarSummary
-from .parser import parse_detail_html, parse_facets_response, parse_search_response
+from .parser import (
+    parse_accident_record,
+    parse_detail_html,
+    parse_facets_response,
+    parse_inspection_report,
+    parse_search_response,
+)
 from .pricing import DEFAULT_PRICING_CONFIG, PricingConfig, extract_pricing_config_from_js
 from .query_builder import build_encar_query
 
@@ -385,11 +393,45 @@ class KoreaxClient:
             "results": items,
         }
 
-    async def get_detail(self, car_id: str) -> Optional[KoreaxCarDetail]:
+    async def _get_encar_json(self, url: str) -> Optional[dict[str, Any]]:
+        try:
+            resp = await self._get(
+                url,
+                headers={
+                    "Accept": "application/json",
+                    "Origin": SITE_BASE,
+                    "Referer": f"{SITE_BASE}/",
+                },
+            )
+            return resp.json()
+        except Exception as exc:
+            logger.debug("Encar readside Abruf fehlgeschlagen (%s): %s", url, exc)
+            return None
+
+    async def get_detail(self, car_id: str, include_history: bool = True) -> Optional[KoreaxCarDetail]:
         await self.refresh_metadata()
         resp = await self._get(f"{CATALOG_URL}/{str(car_id).strip()}")
         html = resp.content.decode("utf-8", errors="replace")
-        return parse_detail_html(html, car_id=str(car_id).strip(), pricing_config=self._pricing_config)
+        detail = parse_detail_html(html, car_id=str(car_id).strip(), pricing_config=self._pricing_config)
+        if not detail or not include_history:
+            return detail
+
+        vid = detail.vehicle_id or detail.car_id
+        rate = detail.exchange_rate_used or self._exchange_rate or 1435.97
+
+        insp_json = await self._get_encar_json(f"https://api.encar.com/v1/readside/inspection/vehicle/{vid}")
+        if insp_json:
+            detail.inspection_report = parse_inspection_report(insp_json)
+            if detail.inspection_report.vin and not detail.vin:
+                detail.vin = detail.inspection_report.vin
+
+        if detail.vehicle_no:
+            rec_url = f"https://api.encar.com/v1/readside/record/vehicle/{vid}/open?vehicleNo={quote(detail.vehicle_no)}"
+            rec_json = await self._get_encar_json(rec_url)
+            if rec_json:
+                detail.accident_history = parse_accident_record(rec_json, exchange_rate=rate)
+
+        return detail
 
     async def cache_image(
         self,

@@ -40,8 +40,53 @@ class KoreaxCachedImage(BaseModel):
     source_url: str
 
 
+class KoreaxAccidentEntry(BaseModel):
+    date: str
+    accident_type: str
+    total_cost_eur: Optional[int] = None
+    parts_cost_eur: Optional[int] = None
+    labor_cost_eur: Optional[int] = None
+    painting_cost_eur: Optional[int] = None
+
+
+class KoreaxBodyRepairPart(BaseModel):
+    part_name: str
+    part_code: Optional[str] = None
+    statuses: list[str] = Field(default_factory=list)
+    rank: Optional[str] = None
+
+
+class KoreaxInspectionSummary(BaseModel):
+    vin: Optional[str] = None
+    motor_type: Optional[str] = None
+    frame_damage: Optional[bool] = None
+    simple_repair: Optional[bool] = None
+    tuning: Optional[bool] = None
+    usage_history: list[str] = Field(default_factory=list)
+    repaired_or_damaged_parts: list[KoreaxBodyRepairPart] = Field(default_factory=list)
+    technical_defects: list[str] = Field(default_factory=list)
+
+
+class KoreaxAccidentHistory(BaseModel):
+    my_accident_count: int = 0
+    other_accident_count: int = 0
+    my_accident_cost_eur: Optional[int] = None
+    other_accident_cost_eur: Optional[int] = None
+    owner_change_count: Optional[int] = None
+    owner_change_dates: list[str] = Field(default_factory=list)
+    total_loss_count: int = 0
+    flood_loss_count: int = 0
+    theft_count: int = 0
+    commercial_or_rental_flag: Optional[bool] = None
+    uninsured_periods: list[str] = Field(default_factory=list)
+    accidents: list[KoreaxAccidentEntry] = Field(default_factory=list)
+
+
 class KoreaxCarDetail(BaseModel):
     car_id: str
+    vehicle_id: Optional[str] = None
+    vehicle_no: Optional[str] = None
+    vin: Optional[str] = None
     title: str
     url: str
     manufacturer: str = ""
@@ -66,3 +111,5 @@ class KoreaxCarDetail(BaseModel):
     options: list[str] = Field(default_factory=list)
     option_codes: list[str] = Field(default_factory=list)
     photos: list[KoreaxPhotoRef] = Field(default_factory=list)
+    accident_history: Optional[KoreaxAccidentHistory] = None
+    inspection_report: Optional[KoreaxInspectionSummary] = None

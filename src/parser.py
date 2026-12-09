@@ -5,16 +5,27 @@ import re
 from typing import Any, Optional
 
 from .constants import (
+    ACCIDENT_TYPE_MAP,
     COLORS_KR_TO_DE,
     DRIVETRAINS,
     FUELS_KR_TO_DE,
+    INSPECTION_PARTS_KR_TO_DE,
+    INSPECTION_STATUS_KR_TO_DE,
     MANUFACTURERS_KR_TO_EN,
     MODELS_KR_TO_EN,
     SEAT_COLORS_KR_TO_DE,
     TRANSMISSIONS_KR_TO_DE,
     translate_option_code,
 )
-from .models import KoreaxCarDetail, KoreaxCarSummary, KoreaxPhotoRef
+from .models import (
+    KoreaxAccidentEntry,
+    KoreaxAccidentHistory,
+    KoreaxBodyRepairPart,
+    KoreaxCarDetail,
+    KoreaxCarSummary,
+    KoreaxInspectionSummary,
+    KoreaxPhotoRef,
+)
 from .pricing import PricingConfig, api_price_to_final_eur
 
 ENCAR_PIC_BASE = "https://ci.encar.com"
@@ -272,9 +283,14 @@ def parse_detail_html(
         )
 
     year_month = cat.get("yearMonth") or cat.get("formYear")
+    vehicle_id = car.get("vehicleId") or car_id
+    vehicle_no = car.get("vehicleNo")
 
     return KoreaxCarDetail(
         car_id=str(car_id),
+        vehicle_id=str(vehicle_id) if vehicle_id else None,
+        vehicle_no=str(vehicle_no) if vehicle_no else None,
+        vin=car.get("vin"),
         title=title,
         url=f"{DETAIL_URL_BASE}/{car_id}",
         manufacturer=mfr,
@@ -299,4 +315,120 @@ def parse_detail_html(
         options=option_labels,
         option_codes=option_codes,
         photos=photos,
+    )
+
+
+def _krw_to_eur(krw: Any, exchange_rate: float) -> Optional[int]:
+    if krw is None or not exchange_rate or exchange_rate <= 0:
+        return None
+    try:
+        return round(float(krw) / exchange_rate)
+    except (TypeError, ValueError):
+        return None
+
+
+def parse_accident_record(rec: dict[str, Any], exchange_rate: float) -> KoreaxAccidentHistory:
+    """Parse Encar /v1/readside/record/vehicle/... JSON into KoreaxAccidentHistory (amounts in EUR)."""
+    uninsured: list[str] = []
+    for k in ("notJoinDate1", "notJoinDate2", "notJoinDate3", "notJoinDate4", "notJoinDate5"):
+        if rec.get(k):
+            uninsured.append(str(rec[k]))
+
+    accidents: list[KoreaxAccidentEntry] = []
+    for acc in sorted(rec.get("accidents") or [], key=lambda x: str(x.get("date") or ""), reverse=True):
+        acc_type = ACCIDENT_TYPE_MAP.get(str(acc.get("type") or ""), f"Typ {acc.get('type')}")
+        # Encar insuranceBenefit is the insurance payout; if 0 while labor/part/paint > 0, sum them
+        total_krw = acc.get("insuranceBenefit")
+        if not total_krw:
+            parts_sum = sum(int(acc.get(f) or 0) for f in ("partCost", "laborCost", "paintingCost"))
+            total_krw = parts_sum if parts_sum > 0 else 0
+        accidents.append(
+            KoreaxAccidentEntry(
+                date=str(acc.get("date") or ""),
+                accident_type=acc_type,
+                total_cost_eur=_krw_to_eur(total_krw, exchange_rate),
+                parts_cost_eur=_krw_to_eur(acc.get("partCost"), exchange_rate),
+                labor_cost_eur=_krw_to_eur(acc.get("laborCost"), exchange_rate),
+                painting_cost_eur=_krw_to_eur(acc.get("paintingCost"), exchange_rate),
+            )
+        )
+
+    flood_cnt = int(rec.get("floodTotalLossCnt") or 0) + int(rec.get("floodPartLossCnt") or 0)
+    comm_flag = bool((rec.get("government") or 0) or (rec.get("business") or 0) or (rec.get("loan") or 0))
+
+    return KoreaxAccidentHistory(
+        my_accident_count=int(rec.get("myAccidentCnt") or 0),
+        other_accident_count=int(rec.get("otherAccidentCnt") or 0),
+        my_accident_cost_eur=_krw_to_eur(rec.get("myAccidentCost"), exchange_rate),
+        other_accident_cost_eur=_krw_to_eur(rec.get("otherAccidentCost"), exchange_rate),
+        owner_change_count=rec.get("ownerChangeCnt"),
+        owner_change_dates=[str(d) for d in (rec.get("ownerChanges") or [])],
+        total_loss_count=int(rec.get("totalLossCnt") or 0),
+        flood_loss_count=flood_cnt,
+        theft_count=int(rec.get("robberCnt") or 0),
+        commercial_or_rental_flag=comm_flag,
+        uninsured_periods=uninsured,
+        accidents=accidents,
+    )
+
+
+def parse_inspection_report(insp: dict[str, Any]) -> KoreaxInspectionSummary:
+    """Parse Encar /v1/readside/inspection/vehicle/... JSON into KoreaxInspectionSummary."""
+    master = insp.get("master") or {}
+    detail = master.get("detail") or {}
+
+    usage_map = {"렌트": "Mietwagen", "영업용": "Gewerblich", "관용": "Behördenfahrzeug"}
+    usage_history: list[str] = []
+    for u in detail.get("usageChangeTypes") or []:
+        title = str(u.get("title") or "")
+        if title:
+            usage_history.append(usage_map.get(title, title))
+
+    parts: list[KoreaxBodyRepairPart] = []
+    for outer in insp.get("outers") or []:
+        t_obj = outer.get("type") or {}
+        kr_part = str(t_obj.get("title") or "")
+        de_part = INSPECTION_PARTS_KR_TO_DE.get(kr_part, kr_part)
+        statuses = []
+        for st in outer.get("statusTypes") or []:
+            code = str(st.get("code") or "")
+            st_title = str(st.get("title") or "")
+            statuses.append(INSPECTION_STATUS_KR_TO_DE.get(code) or INSPECTION_STATUS_KR_TO_DE.get(st_title) or st_title or code)
+        attrs = outer.get("attributes") or []
+        parts.append(
+            KoreaxBodyRepairPart(
+                part_name=de_part,
+                part_code=t_obj.get("code"),
+                statuses=statuses,
+                rank=attrs[0] if attrs else None,
+            )
+        )
+
+    defects: list[str] = []
+
+    def _walk_inners(nodes: list[dict[str, Any]], prefix: str = "") -> None:
+        for node in nodes or []:
+            label = str((node.get("type") or {}).get("title") or "")
+            full_label = f"{prefix} / {label}".strip(" /") if prefix else label
+            st = node.get("statusType") or {}
+            st_code = str(st.get("code") or "")
+            st_title = str(st.get("title") or "")
+            # code '1' ('양호') or '4' ('해당없음') means OK / not applicable
+            if st_code and st_code not in ("1", "4") and st_title not in ("양호", "없음", "해당없음"):
+                desc = node.get("description")
+                msg = f"{full_label}: {st_title}" + (f" ({desc})" if desc else "")
+                defects.append(msg)
+            _walk_inners(node.get("children") or [], full_label)
+
+    _walk_inners(insp.get("inners") or [])
+
+    return KoreaxInspectionSummary(
+        vin=detail.get("vin"),
+        motor_type=detail.get("motorType"),
+        frame_damage=master.get("accdient"),
+        simple_repair=master.get("simpleRepair"),
+        tuning=detail.get("tuning"),
+        usage_history=usage_history,
+        repaired_or_damaged_parts=parts,
+        technical_defects=defects,
     )

@@ -5,7 +5,13 @@ from pathlib import Path
 from src.constants import resolve_option_codes
 from src.cron_cache import KoreaxCronCache
 from src.models import KoreaxCarSummary
-from src.parser import parse_detail_html, parse_facets_response, parse_search_response
+from src.parser import (
+    parse_accident_record,
+    parse_detail_html,
+    parse_facets_response,
+    parse_inspection_report,
+    parse_search_response,
+)
 from src.pricing import api_price_to_final_eur, extract_pricing_config_from_js, final_eur_to_api_price
 from src.query_builder import build_encar_query
 
@@ -109,6 +115,54 @@ def test_parsers():
     assert det.power_ps == 252
     assert "Schiebedach" in det.options
     assert "Lenkradheizung" in det.options
+
+    # Test accident record & inspection parser
+    rec = parse_accident_record(
+        {
+            "myAccidentCnt": 1,
+            "otherAccidentCnt": 1,
+            "myAccidentCost": 2871940,
+            "otherAccidentCost": 1435970,
+            "ownerChangeCnt": 2,
+            "totalLossCnt": 0,
+            "floodTotalLossCnt": 0,
+            "loan": 1,
+            "accidents": [
+                {
+                    "type": "1",
+                    "date": "2025-07-19",
+                    "insuranceBenefit": 2871940,
+                    "partCost": 717985,
+                    "laborCost": 1435970,
+                    "paintingCost": 717985,
+                }
+            ],
+        },
+        exchange_rate=1435.97,
+    )
+    assert rec.my_accident_count == 1
+    assert rec.my_accident_cost_eur == 2000
+    assert rec.commercial_or_rental_flag is True
+    assert rec.accidents[0].accident_type == "Eigenschaden (Kasko)"
+    assert rec.accidents[0].parts_cost_eur == 500
+
+    insp = parse_inspection_report(
+        {
+            "master": {
+                "accdient": False,
+                "simpleRepair": True,
+                "detail": {"vin": "5YJSA1E25HF214792", "motorType": "L2S", "usageChangeTypes": [{"title": "렌트"}]},
+            },
+            "outers": [
+                {"type": {"code": "P062", "title": "쿼터 패널(우)"}, "statusTypes": [{"code": "W", "title": "판금/용접"}], "attributes": ["RANK_TWO"]}
+            ],
+            "inners": [],
+        }
+    )
+    assert insp.vin == "5YJSA1E25HF214792"
+    assert insp.usage_history == ["Mietwagen"]
+    assert insp.repaired_or_damaged_parts[0].part_name == "Seitenwand hinten rechts"
+    assert insp.repaired_or_damaged_parts[0].statuses == ["Blecharbeit / Geschweißt"]
 
 
 def test_cron_cache(tmp_path: Path):
