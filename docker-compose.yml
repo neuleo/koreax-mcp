@@ -1,0 +1,19 @@
+services:
+  koreax-mcp:
+    build: .
+    image: koreax-mcp:latest
+    container_name: koreax-mcp
+    restart: unless-stopped
+    ports:
+      - "8088:8088"
+    command: ["python", "-m", "src.server", "--transport", "streamable-http", "--host", "0.0.0.0", "--port", "8088"]
+    environment:
+      - PYTHONUNBUFFERED=1
+      - KOREAX_CACHE_DIR=/data/cache
+      # Auf erreichbare Host-IP oder Docker-Service-Namen setzen, damit Hermes' Visual Tool /images/... abrufen kann:
+      - KOREAX_PUBLIC_BASE_URL=http://localhost:8088
+    volumes:
+      - koreax-data:/data
+
+volumes:
+  koreax-data:

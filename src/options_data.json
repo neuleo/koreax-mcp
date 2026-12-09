@@ -1,0 +1,297 @@
+{
+  "010": {
+    "de": "Schiebedach",
+    "en": "Sunroof",
+    "category": "exterior"
+  },
+  "075": {
+    "de": "LED-Scheinwerfer",
+    "en": "LED Headlights",
+    "category": "lighting"
+  },
+  "059": {
+    "de": "Elektr. Heckklappe",
+    "en": "Power Tailgate",
+    "category": "comfort"
+  },
+  "080": {
+    "de": "Soft-Close Türen",
+    "en": "Soft-Close Doors",
+    "category": "comfort"
+  },
+  "024": {
+    "de": "Elektr. anklappbare Spiegel",
+    "en": "Power Folding Mirrors",
+    "category": "comfort"
+  },
+  "017": {
+    "de": "Leichtmetallfelgen",
+    "en": "Alloy Wheels",
+    "category": "exterior"
+  },
+  "062": {
+    "de": "Dachreling",
+    "en": "Roof Rails",
+    "category": "exterior"
+  },
+  "082": {
+    "de": "Lenkradheizung",
+    "en": "Heated Steering Wheel",
+    "category": "comfort"
+  },
+  "083": {
+    "de": "Elektr. Lenksäule",
+    "en": "Power Steering Column",
+    "category": "comfort"
+  },
+  "084": {
+    "de": "Schaltwippen",
+    "en": "Paddle Shifters",
+    "category": "interior"
+  },
+  "031": {
+    "de": "Lenkradfernbedienung",
+    "en": "Steering Wheel Controls",
+    "category": "infotainment"
+  },
+  "030": {
+    "de": "Autom. abblendender Spiegel",
+    "en": "Auto-Dimming Mirror",
+    "category": "lighting"
+  },
+  "074": {
+    "de": "Mautsystem",
+    "en": "Toll System",
+    "category": "infotainment"
+  },
+  "006": {
+    "de": "Zentralverriegelung",
+    "en": "Central Locking",
+    "category": "comfort"
+  },
+  "008": {
+    "de": "Servolenkung",
+    "en": "Power Steering",
+    "category": "comfort"
+  },
+  "007": {
+    "de": "Elektr. Fensterheber",
+    "en": "Power Windows",
+    "category": "comfort"
+  },
+  "027": {
+    "de": "Fahrerairbag",
+    "en": "Driver Airbag",
+    "category": "safety"
+  },
+  "020": {
+    "de": "Seitenairbags",
+    "en": "Side Airbags",
+    "category": "safety"
+  },
+  "021": {
+    "de": "Beifahrerairbag",
+    "en": "Passenger Airbag",
+    "category": "safety"
+  },
+  "022": {
+    "de": "Knieairbag",
+    "en": "Knee Airbag",
+    "category": "safety"
+  },
+  "026": {
+    "de": "Wegfahrsperre",
+    "en": "Immobilizer",
+    "category": "safety"
+  },
+  "056": {
+    "de": "Kopfairbags",
+    "en": "Curtain Airbags",
+    "category": "safety"
+  },
+  "001": {
+    "de": "ABS",
+    "en": "ABS",
+    "category": "safety"
+  },
+  "019": {
+    "de": "Traktionskontrolle (TCS)",
+    "en": "Traction Control (TCS)",
+    "category": "safety"
+  },
+  "055": {
+    "de": "ESP",
+    "en": "ESC",
+    "category": "safety"
+  },
+  "033": {
+    "de": "Reifendruckkontrolle",
+    "en": "Tire Pressure Monitoring",
+    "category": "safety"
+  },
+  "034": {
+    "de": "Parksensoren vorne",
+    "en": "Front Parking Sensors",
+    "category": "assistance"
+  },
+  "088": {
+    "de": "Spurhaltewarner",
+    "en": "Lane Departure Warning",
+    "category": "assistance"
+  },
+  "002": {
+    "de": "Adaptives Fahrwerk",
+    "en": "Adaptive Suspension",
+    "category": "other"
+  },
+  "032": {
+    "de": "Parksensoren hinten",
+    "en": "Rear Parking Sensors",
+    "category": "assistance"
+  },
+  "086": {
+    "de": "Totwinkelwarner",
+    "en": "Blind Spot Monitor",
+    "category": "assistance"
+  },
+  "058": {
+    "de": "Rückfahrkamera",
+    "en": "Rearview Camera",
+    "category": "assistance"
+  },
+  "087": {
+    "de": "360°-Kamera",
+    "en": "360\\xb0 Camera",
+    "category": "assistance"
+  },
+  "051": {
+    "de": "Notbremsassistent",
+    "en": "Forward Collision Avoidance",
+    "category": "assistance"
+  },
+  "085": {
+    "de": "Adaptiver Tempomat",
+    "en": "Adaptive Cruise Control",
+    "category": "assistance"
+  },
+  "079": {
+    "de": "Tempomat",
+    "en": "Cruise Control",
+    "category": "assistance"
+  },
+  "095": {
+    "de": "Head-up Display",
+    "en": "Head-up Display",
+    "category": "infotainment"
+  },
+  "094": {
+    "de": "Elektr. Parkbremse",
+    "en": "Electronic Parking Brake",
+    "category": "safety"
+  },
+  "023": {
+    "de": "Klimaautomatik",
+    "en": "Automatic Climate Control",
+    "category": "climate"
+  },
+  "057": {
+    "de": "Keyless Entry",
+    "en": "Keyless Entry",
+    "category": "comfort"
+  },
+  "015": {
+    "de": "Funkfernbedienung",
+    "en": "Remote Key",
+    "category": "comfort"
+  },
+  "081": {
+    "de": "Regensensor",
+    "en": "Rain Sensor",
+    "category": "lighting"
+  },
+  "097": {
+    "de": "Lichtsensor",
+    "en": "Auto Light",
+    "category": "lighting"
+  },
+  "093": {
+    "de": "Sonnenblenden hinten",
+    "en": "Rear Sunshades",
+    "category": "comfort"
+  },
+  "005": {
+    "de": "Navigation",
+    "en": "Navigation",
+    "category": "infotainment"
+  },
+  "004": {
+    "de": "Display vorne",
+    "en": "Front Display",
+    "category": "infotainment"
+  },
+  "054": {
+    "de": "Display hinten",
+    "en": "Rear Display",
+    "category": "infotainment"
+  },
+  "096": {
+    "de": "Bluetooth",
+    "en": "Bluetooth",
+    "category": "infotainment"
+  },
+  "003": {
+    "de": "CD-Player",
+    "en": "CD Player",
+    "category": "infotainment"
+  },
+  "072": {
+    "de": "USB-Anschluss",
+    "en": "USB Port",
+    "category": "infotainment"
+  },
+  "071": {
+    "de": "AUX-Anschluss",
+    "en": "AUX Port",
+    "category": "infotainment"
+  },
+  "014": {
+    "de": "Ledersitze",
+    "en": "Leather Seats",
+    "category": "comfort"
+  },
+  "035": {
+    "de": "Elektr. Sitz Fahrer",
+    "en": "Power Driver Seat",
+    "category": "comfort"
+  },
+  "089": {
+    "de": "Elektr. Sitze hinten",
+    "en": "Power Rear Seats",
+    "category": "comfort"
+  },
+  "063": {
+    "de": "Sitzheizung vorne",
+    "en": "Heated Front Seats",
+    "category": "comfort"
+  },
+  "078": {
+    "de": "Memory Fahrersitz",
+    "en": "Driver Seat Memory",
+    "category": "comfort"
+  },
+  "077": {
+    "de": "Sitzbelüftung Fahrer",
+    "en": "Ventilated Driver Seat",
+    "category": "comfort"
+  },
+  "090": {
+    "de": "Sitzbelüftung hinten",
+    "en": "Ventilated Rear Seats",
+    "category": "comfort"
+  },
+  "091": {
+    "de": "Massagesitze",
+    "en": "Massage Seats",
+    "category": "comfort"
+  }
+}

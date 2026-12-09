@@ -1,0 +1,113 @@
+"""Unit tests for koreax-mcp pricing, query DSL, parsers, and cron cache."""
+
+from pathlib import Path
+
+from src.constants import resolve_option_codes
+from src.cron_cache import KoreaxCronCache
+from src.models import KoreaxCarSummary
+from src.parser import parse_detail_html, parse_facets_response, parse_search_response
+from src.pricing import api_price_to_final_eur, final_eur_to_api_price
+from src.query_builder import build_encar_query
+
+
+def test_exact_landed_pricing():
+    # Verified against live car 42573827: Price=1890, rate=1435.97 -> port=19900 + 2300 = 22200 EUR
+    res = api_price_to_final_eur(1890, 1435.97)
+    assert res["price_status"] == "final_eur"
+    assert res["final_price_eur"] == 22200
+
+    # Placeholder reserved price
+    res_res = api_price_to_final_eur(9999, 1435.97)
+    assert res_res["final_price_eur"] is None
+    assert res_res["price_status"] == "reserved_placeholder"
+
+    # Over 100k port price -> price on request
+    res_big = api_price_to_final_eur(18400, 1435.97)
+    assert res_big["final_price_eur"] is None
+    assert res_big["price_status"] == "price_on_request_over_100k"
+
+    # Inverse check
+    api_back = final_eur_to_api_price(22200, 1435.97)
+    assert abs(api_back - 1890) <= 15
+
+
+def test_query_builder_and_options():
+    codes = resolve_option_codes(["Sitzheizung", "010"])
+    assert "010" in codes
+
+    q = build_encar_query(
+        manufacturers=["Mercedes-Benz"],
+        model_group="E-Klasse",
+        year_from=2019,
+        year_to=2023,
+        mileage_from=10000,
+        mileage_to=90000,
+        min_price_eur=20000,
+        max_price_eur=40000,
+        exchange_rate=1435.97,
+        fuel_type="Diesel",
+        transmissions=["Automatik"],
+        drivetrains=["AWD"],
+        color="Schwarz",
+        seat_colors=["Braun"],
+        category="limousine",
+        options=["010", "082"],
+    )
+    assert "Manufacturer.벤츠." in q
+    assert "ModelGroup.E-Klasse." in q
+    assert "Year.range(201901..202312)." in q
+    assert "Mileage.range(10000..90000)." in q
+    assert "FuelType.디젤." in q
+    assert "Transmission.오토." in q
+    assert "Drivetrain.AWD." in q
+    assert "Color.검정색." in q
+    assert "SeatColor.갈색 계열." in q
+    assert "Options.010." in q and "Options.082." in q
+
+
+def test_parsers():
+    sample_r4 = '0:["$@1",["x",null]]\n1:{"Count":1,"SearchResults":[{"Id":"42573827","Year":202105,"Badge":"350d","Model":"E-클래스","Price":1890,"Mileage":45000,"FuelType":"디젤","Condition":["Inspection","Record"],"Photos":[{"location":"/carpicture01/pic/42573827_001.jpg"}]}]}'
+    total, items = parse_search_response(sample_r4, 1435.97)
+    assert total == 1
+    assert len(items) == 1
+    assert items[0].final_price_eur == 22200
+    assert items[0].first_registration == "05/2021"
+    assert items[0].has_inspection and items[0].has_record
+
+    sample_zj = '0:["$@1",["x",null]]\n1:{"Count":10,"iNav":{"Nodes":[{"Name":"Manufacturer","Facets":[{"Value":"벤츠","DisplayValueEn":"Mercedes-Benz","Count":10}]}]}}'
+    f_parsed = parse_facets_response(sample_zj)
+    assert f_parsed["total_count"] == 10
+    assert f_parsed["facets"]["Manufacturer"][0]["label"] == "Mercedes-Benz"
+
+    sample_html = '''
+    <html><head><title>BMW 5er aus Korea | KoreaX</title></head><body>
+    <script>self.__next_f.push([1,"{\\"initialRate\\":1435.97,\\"initialData\\":{\\"car\\":{\\"spec\\":{\\"mileage\\":50000,\\"bodyName\\":\\"Limousine\\",\\"fuelName\\":\\"가솔린\\",\\"colorName\\":\\"흰색\\",\\"seatCount\\":5,\\"transmissionName\\":\\"오토\\",\\"powerPs\\":252,\\"powerKw\\":185,\\"displacementCc\\":1998},\\"category\\":{\\"manufacturerName\\":\\"BMW\\",\\"modelGroupName\\":\\"5시리즈\\",\\"gradeName\\":\\"530i\\",\\"yearMonth\\":202003},\\"advertisement\\":{\\"price\\":1890},\\"manage\\":{\\"viewCount\\":123},\\"options\\":{\\"standard\\":[\\"010\\",\\"082\\"]},\\"photos\\":[{\\"type\\":\\"OUTER\\",\\"path\\":\\"/carpicture01/pic/1_001.jpg\\"}]}}}"])</script>
+    </body></html>
+    '''
+    det = parse_detail_html(sample_html, "12345")
+    assert det is not None
+    assert det.final_price_eur == 22200
+    assert det.power_ps == 252
+    assert "Schiebedach" in det.options
+    assert "Lenkradheizung" in det.options
+
+
+def test_cron_cache(tmp_path: Path):
+    cache = KoreaxCronCache(db_path=str(tmp_path / "cron.db"))
+    car1 = KoreaxCarSummary(
+        car_id="1001",
+        manufacturer="BMW",
+        model="5er",
+        final_price_eur=25000,
+        detail_url="https://koreax.de/catalog/1001",
+    )
+    d1 = cache.diff_and_update("job1", [car1])
+    assert len(d1["new"]) == 1 and len(d1["price_changed"]) == 0
+
+    d2 = cache.diff_and_update("job1", [car1])
+    assert len(d2["new"]) == 0 and len(d2["price_changed"]) == 0
+
+    car1_drop = car1.model_copy(update={"final_price_eur": 23500})
+    d3 = cache.diff_and_update("job1", [car1_drop])
+    assert len(d3["price_changed"]) == 1
+    assert d3["price_changed"][0]["diff_eur"] == -1500
