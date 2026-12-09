@@ -1,7 +1,27 @@
-"""Pydantic data models for KoreaX vehicles (strictly using final private-buyer EUR prices)."""
+"""Pydantic data models for KoreaX vehicles (with transparent EUR estimates and full damage/inspection reporting)."""
 
 from typing import Optional
 from pydantic import BaseModel, Field
+
+
+class KoreaxPriceBreakdown(BaseModel):
+    estimated_final_price_eur: Optional[int] = None
+    port_price_eur: Optional[int] = None
+    port_to_registration_eur: Optional[int] = None
+    pre_purchase_check_eur: int = 99
+    price_is_estimate: bool = True
+    price_status: str = "estimated_final_eur"
+    disclaimer: str = (
+        "Unverbindliche Schätzung zum aktuellen Wechselkurs inkl. Import, Zoll/MwSt-Pauschalkalkulation "
+        "und ca. 2.300 EUR Hafen-bis-Zulassung (fahrzeugabhängig). 99 EUR Pflicht-Check vor Ort wird beim "
+        "Kauf angerechnet. Zusatzarbeiten nur nach Freigabe; verbindlich ist allein der Kaufvertrag."
+    )
+
+
+class KoreaxOptionItem(BaseModel):
+    code: str
+    title: str
+    category: str = "other"
 
 
 class KoreaxCarSummary(BaseModel):
@@ -15,7 +35,8 @@ class KoreaxCarSummary(BaseModel):
     fuel_type: str = ""
     ev_type: Optional[str] = None
     final_price_eur: Optional[int] = None
-    price_status: str = "final_eur"
+    price_is_estimate: bool = True
+    price_status: str = "estimated_final_eur"
     has_inspection: bool = False
     has_record: bool = False
     thumbnail_url: Optional[str] = None
@@ -59,8 +80,9 @@ class KoreaxBodyRepairPart(BaseModel):
 class KoreaxInspectionSummary(BaseModel):
     vin: Optional[str] = None
     motor_type: Optional[str] = None
-    frame_damage: Optional[bool] = None
+    structural_frame_damage: Optional[bool] = None
     simple_repair: Optional[bool] = None
+    outer_body_repairs_count: int = 0
     tuning: Optional[bool] = None
     usage_history: list[str] = Field(default_factory=list)
     repaired_or_damaged_parts: list[KoreaxBodyRepairPart] = Field(default_factory=list)
@@ -82,6 +104,19 @@ class KoreaxAccidentHistory(BaseModel):
     accidents: list[KoreaxAccidentEntry] = Field(default_factory=list)
 
 
+class KoreaxHistorySources(BaseModel):
+    inspection_status: str = "missing"  # available, missing, fetch_failed
+    inspection_source: Optional[str] = None  # koreax_ssr, encar_readside_api
+    inspection_date: Optional[str] = None
+    record_status: str = "missing"  # available, missing, fetch_failed
+    record_source: Optional[str] = None  # koreax_ssr, encar_readside_api
+    record_date: Optional[str] = None
+    note: str = (
+        "Fehlende oder nicht abrufbare Inspektions-/Schadensberichte bedeuten NICHT Unfallfreiheit. "
+        "Rahmen ohne Befund bedeutet ebenfalls NICHT unfallfrei."
+    )
+
+
 class KoreaxCarDetail(BaseModel):
     car_id: str
     vehicle_id: Optional[str] = None
@@ -96,20 +131,25 @@ class KoreaxCarDetail(BaseModel):
     mileage_km: Optional[int] = None
     fuel_type: str = ""
     transmission: str = ""
+    drivetrain: Optional[str] = None
     body_type: str = ""
     color: str = ""
     seat_count: Optional[int] = None
     power_ps: Optional[int] = None
     power_kw: Optional[int] = None
+    torque_nm: Optional[int] = None
     displacement_cc: Optional[int] = None
     final_price_eur: Optional[int] = None
-    price_status: str = "final_eur"
+    price_is_estimate: bool = True
+    price_status: str = "estimated_final_eur"
+    price_breakdown: Optional[KoreaxPriceBreakdown] = None
     exchange_rate_used: Optional[float] = None
     view_count: Optional[int] = None
     first_advertised: Optional[str] = None
     last_modified: Optional[str] = None
-    options: list[str] = Field(default_factory=list)
+    options: list[KoreaxOptionItem] = Field(default_factory=list)
     option_codes: list[str] = Field(default_factory=list)
     photos: list[KoreaxPhotoRef] = Field(default_factory=list)
+    history_sources: KoreaxHistorySources = Field(default_factory=KoreaxHistorySources)
     accident_history: Optional[KoreaxAccidentHistory] = None
     inspection_report: Optional[KoreaxInspectionSummary] = None

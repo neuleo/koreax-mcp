@@ -141,11 +141,18 @@ def api_price_to_final_eur(
     fx_fee = round(cfg.surcharge_rate * base_eur + cfg.surcharge_base)
     port_eur = _apply_surcharge_and_round(base_eur + fx_fee, cfg)
     if port_eur >= cfg.price_on_request_port_eur:
-        return {"final_price_eur": None, "price_status": "price_on_request_over_100k"}
+        return {
+            "final_price_eur": None,
+            "port_price_eur": None,
+            "port_to_registration_eur": None,
+            "price_status": "price_on_request_over_100k",
+        }
 
     return {
         "final_price_eur": port_eur + cfg.port_to_registration_eur,
-        "price_status": "final_eur",
+        "port_price_eur": port_eur,
+        "port_to_registration_eur": cfg.port_to_registration_eur,
+        "price_status": "estimated_final_eur",
     }
 
 

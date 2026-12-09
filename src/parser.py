@@ -13,6 +13,7 @@ from .constants import (
     INSPECTION_STATUS_KR_TO_DE,
     MANUFACTURERS_KR_TO_EN,
     MODELS_KR_TO_EN,
+    OPTIONS_CATALOG,
     SEAT_COLORS_KR_TO_DE,
     TRANSMISSIONS_KR_TO_DE,
     translate_option_code,
@@ -23,8 +24,11 @@ from .models import (
     KoreaxBodyRepairPart,
     KoreaxCarDetail,
     KoreaxCarSummary,
+    KoreaxHistorySources,
     KoreaxInspectionSummary,
+    KoreaxOptionItem,
     KoreaxPhotoRef,
+    KoreaxPriceBreakdown,
 )
 from .pricing import PricingConfig, api_price_to_final_eur
 
@@ -243,6 +247,7 @@ def parse_detail_html(
     ad = car.get("advertisement") or {}
     manage = car.get("manage") or {}
     raw_opts = car.get("options") or {}
+    vehicle_specs = initial_data.get("vehicleSpecs") or {}
 
     mfr_kr = str(cat.get("manufacturerName") or "")
     model_kr = str(cat.get("modelGroupName") or cat.get("modelName") or "")
@@ -254,19 +259,49 @@ def parse_detail_html(
     title = re.sub(r"\s*\|\s*KoreaX\s*$", "", title_m.group(1)).strip() if title_m else f"{mfr} {model} {badge}".strip()
 
     price_info = api_price_to_final_eur(ad.get("price"), exchange_rate, pricing_config)
+    price_breakdown = KoreaxPriceBreakdown(
+        estimated_final_price_eur=price_info["final_price_eur"],
+        port_price_eur=price_info.get("port_price_eur"),
+        port_to_registration_eur=price_info.get("port_to_registration_eur"),
+        price_status=price_info["price_status"],
+    )
 
-    # Options
+    # Options: support BOTH list[dict] (new SSR) and dict[str, list[str]] (legacy Encar shape)
+    option_items: list[KoreaxOptionItem] = []
     option_codes: list[str] = []
+    seen_codes: set[str] = set()
+
+    def _add_opt(code: str, title_hint: Optional[str] = None, cat_hint: Optional[str] = None) -> None:
+        c_str = str(code).strip()
+        if not c_str or c_str in seen_codes:
+            return
+        seen_codes.add(c_str)
+        option_codes.append(c_str)
+        catalog_meta = OPTIONS_CATALOG.get(c_str)
+        resolved_title = (
+            (catalog_meta.get("de") if catalog_meta else None)
+            or title_hint
+            or f"Option {c_str}"
+        )
+        resolved_cat = (catalog_meta.get("category") if catalog_meta else None) or cat_hint or "other"
+        option_items.append(KoreaxOptionItem(code=c_str, title=resolved_title, category=resolved_cat))
+
     if isinstance(raw_opts, dict):
         for val in raw_opts.values():
             if isinstance(val, list):
-                option_codes.extend(str(x) for x in val)
+                for x in val:
+                    if isinstance(x, dict):
+                        _add_opt(x.get("code", ""), x.get("title"), x.get("category"))
+                    else:
+                        _add_opt(str(x))
     elif isinstance(raw_opts, list):
-        option_codes = [str(x) for x in raw_opts]
-    option_codes = list(dict.fromkeys(option_codes))
-    option_labels = [translate_option_code(c) or c for c in option_codes]
+        for x in raw_opts:
+            if isinstance(x, dict):
+                _add_opt(x.get("code", ""), x.get("title"), x.get("category"))
+            else:
+                _add_opt(str(x))
 
-    # Photos (deduplicate by path, preserve order, skip redundant THUMBNAIL duplicates if OUTER/INNER exists)
+    # Photos (deduplicate by path, preserve order)
     photos: list[KoreaxPhotoRef] = []
     seen_paths: set[str] = set()
     for p in car.get("photos") or []:
@@ -286,11 +321,40 @@ def parse_detail_html(
     vehicle_id = car.get("vehicleId") or car_id
     vehicle_no = car.get("vehicleNo")
 
+    # Technical specs: combine car.spec and initialData.vehicleSpecs
+    power_ps_raw = spec.get("powerPs") or vehicle_specs.get("enginePowerHp")
+    power_kw_raw = spec.get("powerKw") or vehicle_specs.get("enginePowerKw")
+    torque_raw = vehicle_specs.get("torqueNm")
+    disp_raw = spec.get("displacementCc") or spec.get("displacement")
+    drivetrain_raw = vehicle_specs.get("driveType") or spec.get("drivetrain")
+
+    # Parse embedded SSR inspection & insuranceRecord if present
+    history_sources = KoreaxHistorySources()
+    accident_history = None
+    inspection_report = None
+    vin_val = car.get("vin")
+
+    ssr_insp = initial_data.get("inspection")
+    if isinstance(ssr_insp, dict) and (ssr_insp.get("master") or ssr_insp.get("outers") is not None):
+        inspection_report = parse_inspection_report(ssr_insp)
+        if inspection_report.vin and not vin_val:
+            vin_val = inspection_report.vin
+        history_sources.inspection_status = "available"
+        history_sources.inspection_source = "koreax_ssr"
+        history_sources.inspection_date = (ssr_insp.get("master") or {}).get("registrationDate")
+
+    ssr_rec = initial_data.get("insuranceRecord")
+    if isinstance(ssr_rec, dict) and ssr_rec.get("openData") is not None:
+        accident_history = parse_accident_record(ssr_rec, exchange_rate=exchange_rate)
+        history_sources.record_status = "available"
+        history_sources.record_source = "koreax_ssr"
+        history_sources.record_date = ssr_rec.get("regDate")
+
     return KoreaxCarDetail(
         car_id=str(car_id),
         vehicle_id=str(vehicle_id) if vehicle_id else None,
         vehicle_no=str(vehicle_no) if vehicle_no else None,
-        vin=car.get("vin"),
+        vin=vin_val,
         title=title,
         url=f"{DETAIL_URL_BASE}/{car_id}",
         manufacturer=mfr,
@@ -300,21 +364,27 @@ def parse_detail_html(
         mileage_km=int(spec["mileage"]) if spec.get("mileage") is not None else None,
         fuel_type=translate_fuel(str(spec.get("fuelName") or "")),
         transmission=translate_transmission(str(spec.get("transmissionName") or "")),
+        drivetrain=str(drivetrain_raw) if drivetrain_raw else None,
         body_type=str(spec.get("bodyName") or ""),
         color=translate_color(str(spec.get("colorName") or "")),
         seat_count=int(spec["seatCount"]) if spec.get("seatCount") is not None else None,
-        power_ps=int(spec["powerPs"]) if spec.get("powerPs") is not None else None,
-        power_kw=int(spec["powerKw"]) if spec.get("powerKw") is not None else None,
-        displacement_cc=int(spec["displacementCc"]) if spec.get("displacementCc") is not None else None,
+        power_ps=int(round(float(power_ps_raw))) if power_ps_raw is not None else None,
+        power_kw=int(round(float(power_kw_raw))) if power_kw_raw is not None else None,
+        torque_nm=int(round(float(torque_raw))) if torque_raw is not None else None,
+        displacement_cc=int(round(float(disp_raw))) if disp_raw is not None else None,
         final_price_eur=price_info["final_price_eur"],
         price_status=price_info["price_status"],
+        price_breakdown=price_breakdown,
         exchange_rate_used=exchange_rate,
         view_count=manage.get("viewCount"),
         first_advertised=manage.get("firstAdvertisedDateTime"),
         last_modified=manage.get("modifyDateTime"),
-        options=option_labels,
+        options=option_items,
         option_codes=option_codes,
         photos=photos,
+        history_sources=history_sources,
+        accident_history=accident_history,
+        inspection_report=inspection_report,
     )
 
 
@@ -425,8 +495,9 @@ def parse_inspection_report(insp: dict[str, Any]) -> KoreaxInspectionSummary:
     return KoreaxInspectionSummary(
         vin=detail.get("vin"),
         motor_type=detail.get("motorType"),
-        frame_damage=master.get("accdient"),
+        structural_frame_damage=master.get("accdient"),
         simple_repair=master.get("simpleRepair"),
+        outer_body_repairs_count=len(parts),
         tuning=detail.get("tuning"),
         usage_history=usage_history,
         repaired_or_damaged_parts=parts,

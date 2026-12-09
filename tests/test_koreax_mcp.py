@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from src.client import KoreaxClient
 from src.constants import resolve_option_codes
 from src.cron_cache import KoreaxCronCache
 from src.models import KoreaxCarSummary
@@ -19,8 +20,10 @@ from src.query_builder import build_encar_query
 def test_exact_landed_pricing():
     # Verified against live car 42573827: Price=1890, rate=1435.97 -> port=19900 + 2300 = 22200 EUR
     res = api_price_to_final_eur(1890, 1435.97)
-    assert res["price_status"] == "final_eur"
+    assert res["price_status"] == "estimated_final_eur"
     assert res["final_price_eur"] == 22200
+    assert res["port_price_eur"] == 19900
+    assert res["port_to_registration_eur"] == 2300
 
     # Placeholder reserved price
     res_res = api_price_to_final_eur(9999, 1435.97)
@@ -57,8 +60,19 @@ def test_exact_landed_pricing():
 
 
 def test_query_builder_and_options():
+    import pytest
+
     codes = resolve_option_codes(["Sitzheizung", "010"])
     assert "010" in codes
+
+    with pytest.raises(ValueError):
+        resolve_option_codes(["NICHT_EXISTIERENDE_OPTION_123"], strict=True)
+
+    # Alias matching ('1er' -> '1-Series')
+    bmw_facets = [{"value": "1시리즈", "label": "1-Series", "count": 299}, {"value": "5시리즈", "label": "5-Series", "count": 500}]
+    assert KoreaxClient._match_facet_value(bmw_facets, "1er", strict=True) == "1시리즈"
+    with pytest.raises(ValueError):
+        KoreaxClient._match_facet_value(bmw_facets, "NichtExistentModell", strict=True)
 
     q = build_encar_query(
         manufacturers=["Mercedes-Benz"],
@@ -106,15 +120,19 @@ def test_parsers():
 
     sample_html = '''
     <html><head><title>BMW 5er aus Korea | KoreaX</title></head><body>
-    <script>self.__next_f.push([1,"{\\"initialRate\\":1435.97,\\"initialData\\":{\\"car\\":{\\"spec\\":{\\"mileage\\":50000,\\"bodyName\\":\\"Limousine\\",\\"fuelName\\":\\"가솔린\\",\\"colorName\\":\\"흰색\\",\\"seatCount\\":5,\\"transmissionName\\":\\"오토\\",\\"powerPs\\":252,\\"powerKw\\":185,\\"displacementCc\\":1998},\\"category\\":{\\"manufacturerName\\":\\"BMW\\",\\"modelGroupName\\":\\"5시리즈\\",\\"gradeName\\":\\"530i\\",\\"yearMonth\\":202003},\\"advertisement\\":{\\"price\\":1890},\\"manage\\":{\\"viewCount\\":123},\\"options\\":{\\"standard\\":[\\"010\\",\\"082\\"]},\\"photos\\":[{\\"type\\":\\"OUTER\\",\\"path\\":\\"/carpicture01/pic/1_001.jpg\\"}]}}}"])</script>
+    <script>self.__next_f.push([1,"{\\"initialRate\\":1435.97,\\"initialData\\":{\\"car\\":{\\"spec\\":{\\"mileage\\":50000,\\"bodyName\\":\\"Limousine\\",\\"fuelName\\":\\"가솔린\\",\\"colorName\\":\\"흰색\\",\\"seatCount\\":5,\\"transmissionName\\":\\"오토\\",\\"displacement\\":2979},\\"category\\":{\\"manufacturerName\\":\\"BMW\\",\\"modelGroupName\\":\\"5시리즈\\",\\"gradeName\\":\\"530i\\",\\"yearMonth\\":202003},\\"advertisement\\":{\\"price\\":1890},\\"manage\\":{\\"viewCount\\":123},\\"options\\":[{\\"code\\":\\"010\\",\\"title\\":\\"Schiebedach\\",\\"category\\":\\"exterior\\"},{\\"code\\":\\"082\\",\\"title\\":\\"Lenkradheizung\\",\\"category\\":\\"comfort\\"}],\\"photos\\":[{\\"type\\":\\"OUTER\\",\\"path\\":\\"/carpicture01/pic/1_001.jpg\\"}]},\\"vehicleSpecs\\":{\\"enginePowerHp\\":320,\\"enginePowerKw\\":235.36,\\"driveType\\":\\"RWD\\"}}}"])</script>
     </body></html>
     '''
     det = parse_detail_html(sample_html, "12345")
     assert det is not None
     assert det.final_price_eur == 22200
-    assert det.power_ps == 252
-    assert "Schiebedach" in det.options
-    assert "Lenkradheizung" in det.options
+    assert det.price_breakdown is not None and det.price_breakdown.port_price_eur == 19900
+    assert det.power_ps == 320
+    assert det.power_kw == 235
+    assert det.displacement_cc == 2979
+    assert det.drivetrain == "RWD"
+    assert det.option_codes == ["010", "082"]
+    assert det.options[0].code == "010" and det.options[0].title == "Schiebedach"
 
     # Test accident record & inspection parser
     rec = parse_accident_record(

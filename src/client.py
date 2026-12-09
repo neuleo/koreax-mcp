@@ -16,7 +16,7 @@ from PIL import Image
 
 from urllib.parse import quote
 
-from .constants import SORT_OPTIONS
+from .constants import MODEL_GROUP_ALIASES, SORT_OPTIONS, resolve_option_codes
 from .models import KoreaxCachedImage, KoreaxCarDetail, KoreaxCarSummary
 from .parser import (
     parse_accident_record,
@@ -27,6 +27,14 @@ from .parser import (
 )
 from .pricing import DEFAULT_PRICING_CONFIG, PricingConfig, extract_pricing_config_from_js
 from .query_builder import build_encar_query
+
+
+class KoreaxApiError(Exception):
+    def __init__(self, error_type: str, message: str, status_code: Optional[int] = None):
+        super().__init__(message)
+        self.error_type = error_type
+        self.message = message
+        self.status_code = status_code
 
 logger = logging.getLogger("koreax-mcp.client")
 
@@ -189,12 +197,19 @@ class KoreaxClient:
     ) -> dict[str, Any]:
         """Fetch live facet tree (manufacturers, models, generations, trims, fuels, colors, options)."""
         _, _, rate = await self.refresh_metadata()
+        effective_model = model_group
+        if manufacturers and len(manufacturers) == 1 and model_group:
+            root_facets = (await self.get_facets(manufacturers=manufacturers)).get("facets", {})
+            mg_list = root_facets.get("ModelGroup", [])
+            effective_model = self._match_facet_value(mg_list, model_group, strict=True, context_label="Modellreihe")
+
         query = build_encar_query(
             manufacturers=manufacturers,
-            model_group=model_group,
+            model_group=effective_model,
             generations=generations,
             configurations=configurations,
             exchange_rate=rate,
+            pricing_config=self._pricing_config,
         )
         now = time.monotonic()
         cached = self._facets_cache.get(query)
@@ -206,19 +221,37 @@ class KoreaxClient:
         return parsed
 
     @staticmethod
-    def _match_facet_value(facet_entries: list[dict[str, Any]], user_val: str) -> str:
-        """Resolve an English/German label OR exact Korean value from live facets."""
+    def _match_facet_value(
+        facet_entries: list[dict[str, Any]],
+        user_val: str,
+        strict: bool = False,
+        context_label: str = "Wert",
+    ) -> str:
+        """Resolve an English/German label, alias (e.g. '1er'), OR Korean value from live facets."""
         u = user_val.strip()
         ul = u.lower()
+        # 1. Exact value or label match
         for f in facet_entries:
             if f["value"] == u or f["value"].lower() == ul:
                 return f["value"]
         for f in facet_entries:
             if f["label"].lower() == ul:
                 return f["value"]
+        # 2. Known German aliases (e.g. '1er' -> '1-Series', '1시리즈')
+        alias_cands = [a.lower() for a in MODEL_GROUP_ALIASES.get(ul, [])]
+        if alias_cands:
+            for f in facet_entries:
+                if f["value"].lower() in alias_cands or f["label"].lower() in alias_cands:
+                    return f["value"]
+        # 3. Substring match
         for f in facet_entries:
             if ul in f["label"].lower() or ul in f["value"].lower():
                 return f["value"]
+        if strict and facet_entries:
+            avail = [f"{f['label']} ({f['value']})" for f in facet_entries[:15]]
+            raise ValueError(
+                f"Unbekannte(r) {context_label} '{user_val}'. Verfügbar u. a.: {', '.join(avail)}"
+            )
         return u
 
     async def search(
@@ -258,7 +291,16 @@ class KoreaxClient:
         page: int = 1,
         page_size: int = 20,
     ) -> dict[str, Any]:
-        """Run full KoreaX catalog search and filter strictly by German road-ready final EUR price."""
+        """Run full KoreaX catalog search and filter strictly by German road-ready estimated EUR price."""
+        if sort_by not in SORT_OPTIONS:
+            raise ValueError(f"Ungültiges sort_by '{sort_by}'. Erlaubt: {', '.join(SORT_OPTIONS.keys())}")
+        if page < 1:
+            raise ValueError(f"Ungültige Seitenzahl page={page} (muss >= 1 sein).")
+        if page_size < 1 or page_size > 40:
+            raise ValueError(f"Ungültige page_size={page_size} (erlaubt: 1..40).")
+        if options:
+            resolve_option_codes(options, strict=True)
+
         _, _, rate = await self.refresh_metadata()
 
         # Resolve English/German model, generation, configuration, detail_config labels via live facets
@@ -274,9 +316,12 @@ class KoreaxClient:
             facets = (await self.get_facets(manufacturers=manufacturers)).get("facets", {})
             mg_list = facets.get("ModelGroup", [])
             if model_group:
-                effective_model = self._match_facet_value(mg_list, model_group)
+                effective_model = self._match_facet_value(mg_list, model_group, strict=True, context_label="Modellreihe")
             if model_includes:
-                effective_includes = [self._match_facet_value(mg_list, m) for m in model_includes]
+                effective_includes = [
+                    self._match_facet_value(mg_list, m, strict=True, context_label="Modellreihe")
+                    for m in model_includes
+                ]
             if excluded_models and not effective_model and not effective_includes:
                 excl_resolved = {self._match_facet_value(mg_list, m).lower() for m in excluded_models}
                 effective_includes = [f["value"] for f in mg_list if f["value"].lower() not in excl_resolved]
@@ -285,7 +330,10 @@ class KoreaxClient:
                 f_m = (await self.get_facets(manufacturers=manufacturers, model_group=effective_model)).get("facets", {})
                 gen_list = f_m.get("Model", [])
                 if generations:
-                    effective_gens = [self._match_facet_value(gen_list, g) for g in generations]
+                    effective_gens = [
+                        self._match_facet_value(gen_list, g, strict=True, context_label="Generation")
+                        for g in generations
+                    ]
                 if configurations or detail_configs:
                     f_g = (
                         await self.get_facets(
@@ -296,7 +344,10 @@ class KoreaxClient:
                     ).get("facets", {})
                     if configurations:
                         conf_list = f_g.get("BadgeGroup", [])
-                        effective_confs = [self._match_facet_value(conf_list, c) for c in configurations]
+                        effective_confs = [
+                            self._match_facet_value(conf_list, c, strict=True, context_label="Konfiguration")
+                            for c in configurations
+                        ]
                     if detail_configs:
                         f_c = (
                             await self.get_facets(
@@ -307,7 +358,10 @@ class KoreaxClient:
                             )
                         ).get("facets", {})
                         det_list = f_c.get("Badge", [])
-                        effective_details = [self._match_facet_value(det_list, d) for d in detail_configs]
+                        effective_details = [
+                            self._match_facet_value(det_list, d, strict=True, context_label="Detail-Trim")
+                            for d in detail_configs
+                        ]
 
         query = build_encar_query(
             manufacturers=manufacturers,
@@ -333,9 +387,9 @@ class KoreaxClient:
             options=options,
         )
 
-        sort_field, reverse_order = SORT_OPTIONS.get(sort_by, ("ModifiedDate", False))
-        limit = max(1, min(40, page_size))
-        offset = max(0, (max(1, page) - 1) * limit)
+        sort_field, reverse_order = SORT_OPTIONS[sort_by]
+        limit = page_size
+        offset = (page - 1) * limit
 
         payload: dict[str, Any] = {
             "query": query,
@@ -367,6 +421,7 @@ class KoreaxClient:
 
         raw, rate = await self._call_r4(payload)
         total, items = parse_search_response(raw, exchange_rate=rate, pricing_config=self._pricing_config)
+        raw_count = len(items)
 
         if reverse_order:
             items = list(reversed(items))
@@ -384,12 +439,26 @@ class KoreaxClient:
                 strict.append(it)
             items = strict
 
+        filter_notes: list[str] = []
+        if frame_clean and not (no_damage_cost and no_repairs):
+            filter_notes.append(
+                "frame_clean prüft nur tragende Rahmenteile/Struktur, NICHT Unfallfreiheit "
+                "(Außenteil-Reparaturen oder Versicherungsschäden können trotzdem vorliegen)."
+            )
+        if min_ps is not None or max_ps is not None or drivetrains:
+            filter_notes.append(
+                "PS- und Antriebsfilter wirken auf den Suchindex (R4); Fahrzeuge ohne dort indizierten "
+                "PS-/Antriebswert werden ausgeblendet, obwohl die Detailseite (vehicleSpecs) diese Werte ggf. anzeigt."
+            )
+
         return {
             "total_hits": total,
-            "page": max(1, page),
+            "page": page,
             "page_size": limit,
+            "raw_count": raw_count,
             "returned_count": len(items),
-            "price_currency": "EUR (Endpreis zugelassen in Deutschland)",
+            "price_currency": "EUR (geschätzter Endpreis zugelassen in Deutschland; unverbindlich)",
+            "filter_notes": filter_notes,
             "results": items,
         }
 
@@ -408,28 +477,58 @@ class KoreaxClient:
             logger.debug("Encar readside Abruf fehlgeschlagen (%s): %s", url, exc)
             return None
 
-    async def get_detail(self, car_id: str, include_history: bool = True) -> Optional[KoreaxCarDetail]:
+    async def get_detail(self, car_id: str, include_history: bool = True) -> KoreaxCarDetail:
+        cid = str(car_id).strip()
+        if not cid.isdigit():
+            raise KoreaxApiError("invalid_car_id", f"Ungültige car_id '{car_id}' (erwartet numerische Fahrzeug-ID).")
+
         await self.refresh_metadata()
-        resp = await self._get(f"{CATALOG_URL}/{str(car_id).strip()}")
+        try:
+            resp = await self._get(f"{CATALOG_URL}/{cid}")
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 404:
+                raise KoreaxApiError("not_found", f"Fahrzeug {cid} nicht gefunden (HTTP 404).", 404) from exc
+            raise KoreaxApiError(
+                "upstream_error",
+                f"KoreaX Upstream-Fehler beim Laden von {cid}: HTTP {exc.response.status_code}",
+                exc.response.status_code,
+            ) from exc
+        except httpx.RequestError as exc:
+            raise KoreaxApiError("upstream_error", f"Netzwerkfehler zu koreax.de: {exc}") from exc
+
         html = resp.content.decode("utf-8", errors="replace")
-        detail = parse_detail_html(html, car_id=str(car_id).strip(), pricing_config=self._pricing_config)
-        if not detail or not include_history:
+        detail = parse_detail_html(html, car_id=cid, pricing_config=self._pricing_config)
+        if not detail:
+            raise KoreaxApiError("not_found", f"Fahrzeug {cid} nicht gefunden oder ungültige Detailseite.", 404)
+        if not include_history:
             return detail
 
         vid = detail.vehicle_id or detail.car_id
         rate = detail.exchange_rate_used or self._exchange_rate or 1435.97
 
-        insp_json = await self._get_encar_json(f"https://api.encar.com/v1/readside/inspection/vehicle/{vid}")
-        if insp_json:
-            detail.inspection_report = parse_inspection_report(insp_json)
-            if detail.inspection_report.vin and not detail.vin:
-                detail.vin = detail.inspection_report.vin
+        # Fallback to Encar readside API only if not already embedded in koreax.de SSR
+        if detail.inspection_report is None:
+            insp_json = await self._get_encar_json(f"https://api.encar.com/v1/readside/inspection/vehicle/{vid}")
+            if insp_json:
+                detail.inspection_report = parse_inspection_report(insp_json)
+                if detail.inspection_report.vin and not detail.vin:
+                    detail.vin = detail.inspection_report.vin
+                detail.history_sources.inspection_status = "available"
+                detail.history_sources.inspection_source = "encar_readside_api"
+                detail.history_sources.inspection_date = (insp_json.get("master") or {}).get("registrationDate")
+            else:
+                detail.history_sources.inspection_status = "unavailable"
 
-        if detail.vehicle_no:
+        if detail.accident_history is None and detail.vehicle_no:
             rec_url = f"https://api.encar.com/v1/readside/record/vehicle/{vid}/open?vehicleNo={quote(detail.vehicle_no)}"
             rec_json = await self._get_encar_json(rec_url)
             if rec_json:
                 detail.accident_history = parse_accident_record(rec_json, exchange_rate=rate)
+                detail.history_sources.record_status = "available"
+                detail.history_sources.record_source = "encar_readside_api"
+                detail.history_sources.record_date = rec_json.get("regDate")
+            else:
+                detail.history_sources.record_status = "unavailable"
 
         return detail
 

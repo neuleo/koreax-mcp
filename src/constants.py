@@ -325,6 +325,27 @@ SORT_OPTIONS: dict[str, tuple[str, bool]] = {
     "mileage_desc": ("MileageDesc", False),
 }
 
+# Common German -> English/Korean model group aliases (e.g. BMW '1er' -> '1-Series', 'E-Klasse' -> 'E-Class')
+MODEL_GROUP_ALIASES: dict[str, list[str]] = {
+    "1er": ["1-Series", "1시리즈"],
+    "2er": ["2-Series", "2시리즈"],
+    "3er": ["3-Series", "3시리즈"],
+    "4er": ["4-Series", "4시리즈"],
+    "5er": ["5-Series", "5시리즈"],
+    "6er": ["6-Series", "6시리즈"],
+    "7er": ["7-Series", "7시리즈"],
+    "8er": ["8-Series", "8시리즈"],
+    "a-klasse": ["A-Class", "A클래스"],
+    "b-klasse": ["B-Class", "B클래스"],
+    "c-klasse": ["C-Class", "C클래스"],
+    "e-klasse": ["E-Class", "E클래스"],
+    "s-klasse": ["S-Class", "S클래스"],
+    "g-klasse": ["G-Class", "G클래스"],
+    "v-klasse": ["V-Class", "V클래스"],
+}
+
+VALID_IMAGE_CATEGORIES: set[str] = {"OUTER", "INNER", "OPTION", "THUMBNAIL"}
+
 # Models commonly translated from KR -> EN/DE
 MODELS_KR_TO_EN: dict[str, str] = {
     "그랜저": "Grandeur",
@@ -453,9 +474,10 @@ def resolve_seat_color(name: str) -> str:
     return SEAT_COLOR_ALIASES_TO_KR.get(s.lower(), s)
 
 
-def resolve_option_codes(options: list[str]) -> list[str]:
+def resolve_option_codes(options: list[str], strict: bool = True) -> list[str]:
     """Resolve 3-digit option codes or German/English option names (e.g. 'Sitzheizung') to codes."""
     resolved: list[str] = []
+    unknown: list[str] = []
     for raw in options:
         val = str(raw).strip()
         if not val:
@@ -464,18 +486,29 @@ def resolve_option_codes(options: list[str]) -> list[str]:
             resolved.append(val)
             continue
         low = val.lower()
+        exact = None
         for code, meta in OPTIONS_CATALOG.items():
             if low == meta.get("de", "").lower() or low == meta.get("en", "").lower():
-                resolved.append(code)
+                exact = code
                 break
-        else:
-            # Partial substring match if unambiguous
-            matches = [
-                code
-                for code, meta in OPTIONS_CATALOG.items()
-                if low in meta.get("de", "").lower() or low in meta.get("en", "").lower()
-            ]
+        if exact:
+            resolved.append(exact)
+            continue
+        matches = [
+            code
+            for code, meta in OPTIONS_CATALOG.items()
+            if low in meta.get("de", "").lower() or low in meta.get("en", "").lower()
+        ]
+        if matches:
             resolved.extend(matches)
+        else:
+            unknown.append(val)
+    if strict and unknown:
+        sample = [f"{k} ({v['de']})" for k, v in list(OPTIONS_CATALOG.items())[:10]]
+        raise ValueError(
+            f"Unbekannte Ausstattungsoption(en): {', '.join(unknown)}. "
+            f"Nutze koreax_list_filter_options für gültige Codes/Namen (z. B. {', '.join(sample)})."
+        )
     return list(dict.fromkeys(resolved))
 
 
