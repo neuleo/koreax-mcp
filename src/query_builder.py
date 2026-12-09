@@ -12,7 +12,7 @@ from .constants import (
     resolve_seat_color,
     resolve_transmission,
 )
-from .pricing import MIN_API_PRICE, final_eur_to_api_price
+from .pricing import DEFAULT_PRICING_CONFIG, PricingConfig, final_eur_to_api_price
 
 
 def _esc(val: str) -> str:
@@ -41,6 +41,7 @@ def build_encar_query(
     min_price_eur: Optional[float] = None,
     max_price_eur: Optional[float] = None,
     exchange_rate: float = 1435.97,
+    pricing_config: Optional[PricingConfig] = None,
     fuel_type: Optional[str] = None,
     transmissions: Optional[list[str]] = None,
     drivetrains: Optional[list[str]] = None,
@@ -80,12 +81,13 @@ def build_encar_query(
         parts.append(f"Mileage.range({mf}..{mt}).")
 
     # Price filter in 10k KRW units (converted from German final EUR price)
-    api_min = MIN_API_PRICE
+    cfg = pricing_config or DEFAULT_PRICING_CONFIG
+    api_min = cfg.min_api_price
     if min_price_eur is not None:
         # Leave small safety margin downward so boundary rounding never drops valid cars before local check
-        api_min = max(MIN_API_PRICE, final_eur_to_api_price(max(0.0, min_price_eur - 400), exchange_rate))
+        api_min = max(cfg.min_api_price, final_eur_to_api_price(max(0.0, min_price_eur - 400), exchange_rate, cfg))
     if max_price_eur is not None:
-        api_max = max(api_min, final_eur_to_api_price(max_price_eur + 400, exchange_rate))
+        api_max = max(api_min, final_eur_to_api_price(max_price_eur + 400, exchange_rate, cfg))
         parts.append(f"Price.range({api_min}..{api_max}).")
     else:
         parts.append(f"Price.range({api_min}..).")

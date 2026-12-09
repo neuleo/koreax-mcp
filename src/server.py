@@ -216,6 +216,7 @@ async def koreax_list_filter_options(
     return json.dumps(
         {
             "total_matching_cars": facets_data["total_count"],
+            "pricing_config": client._pricing_config.model_dump(),
             "facets": facets_data["facets"],
             "supported_body_categories": list(BODY_CATEGORIES.keys()),
             "supported_sort_options": list(SORT_OPTIONS.keys()),

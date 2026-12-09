@@ -17,6 +17,7 @@ from PIL import Image
 from .constants import SORT_OPTIONS
 from .models import KoreaxCachedImage, KoreaxCarDetail, KoreaxCarSummary
 from .parser import parse_detail_html, parse_facets_response, parse_search_response
+from .pricing import DEFAULT_PRICING_CONFIG, PricingConfig, extract_pricing_config_from_js
 from .query_builder import build_encar_query
 
 logger = logging.getLogger("koreax-mcp.client")
@@ -49,6 +50,7 @@ class KoreaxClient:
         self._r4_action: Optional[str] = None
         self._zj_action: Optional[str] = None
         self._exchange_rate: Optional[float] = None
+        self._pricing_config: PricingConfig = DEFAULT_PRICING_CONFIG
         self._rate_fetched_at: float = 0.0
         self._facets_cache: dict[str, tuple[float, dict[str, Any]]] = {}
         self._headers = {
@@ -112,15 +114,22 @@ class KoreaxClient:
         elif not self._exchange_rate:
             self._exchange_rate = 1435.97
 
-        # Extract chunk URLs and locate the 9805-like action definition chunk
+        # Extract chunk URLs and locate action hashes (R4/Zj) + live pricing constants
         chunks = list(dict.fromkeys(re.findall(r"(/_next/static/chunks/[^\"']+\.js)", html)))
         found_r4 = None
         found_zj = None
-        for c in chunks:
+        found_pricing: Optional[PricingConfig] = None
+
+        # Prioritize likely chunks first (9805, 558, catalog), then fall back to remaining chunks
+        prioritized = [c for c in chunks if ("9805" in c or "558" in c or "catalog" in c)]
+        rest = [c for c in chunks if c not in prioritized]
+        for c in prioritized + rest:
             if any(skip in c for skip in ("framework", "polyfills", "main-app", "webpack")):
                 continue
-            if "9805" in c or "catalog" in c:
-                js = (await self._get(f"{SITE_BASE}{c}")).content.decode("utf-8", errors="replace")
+            if found_r4 and found_zj and found_pricing:
+                break
+            js = (await self._get(f"{SITE_BASE}{c}")).content.decode("utf-8", errors="replace")
+            if not (found_r4 and found_zj) and "R4:function" in js and "Zj:function" in js:
                 m_exports = re.search(
                     r"R4:function\(\)\{return ([a-zA-Z0-9_$]+)\}.*?Zj:function\(\)\{return ([a-zA-Z0-9_$]+)\}",
                     js,
@@ -133,32 +142,15 @@ class KoreaxClient:
                         found_r4 = m_r4.group(1)
                     if m_zj:
                         found_zj = m_zj.group(1)
-                    if found_r4 and found_zj:
-                        break
-
-        # Broader scan if chunk id changed from 9805
-        if not (found_r4 and found_zj):
-            for c in chunks:
-                if any(skip in c for skip in ("framework", "polyfills", "main-app", "webpack")):
-                    continue
-                js = (await self._get(f"{SITE_BASE}{c}")).content.decode("utf-8", errors="replace")
-                if "R4:function" in js and "Zj:function" in js:
-                    m_exports = re.search(
-                        r"R4:function\(\)\{return ([a-zA-Z0-9_$]+)\}.*?Zj:function\(\)\{return ([a-zA-Z0-9_$]+)\}",
-                        js,
-                    )
-                    if m_exports:
-                        r4_var, zj_var = m_exports.group(1), m_exports.group(2)
-                        m_r4 = re.search(rf'\b{re.escape(r4_var)}=\(0,[a-zA-Z0-9_$]+\.\$\)\("([a-f0-9]{{40}})"\)', js)
-                        m_zj = re.search(rf'\b{re.escape(zj_var)}=\(0,[a-zA-Z0-9_$]+\.\$\)\("([a-f0-9]{{40}})"\)', js)
-                        if m_r4:
-                            found_r4 = m_r4.group(1)
-                        if m_zj:
-                            found_zj = m_zj.group(1)
-                        break
+            if not found_pricing:
+                parsed_cfg = extract_pricing_config_from_js(js)
+                if parsed_cfg:
+                    found_pricing = parsed_cfg
 
         self._r4_action = found_r4 or FALLBACK_R4_ACTION
         self._zj_action = found_zj or FALLBACK_ZJ_ACTION
+        if found_pricing:
+            self._pricing_config = found_pricing
         self._rate_fetched_at = time.monotonic()
         return self._r4_action, self._zj_action, self._exchange_rate
 
@@ -324,6 +316,7 @@ class KoreaxClient:
             min_price_eur=min_price_eur,
             max_price_eur=max_price_eur,
             exchange_rate=rate,
+            pricing_config=self._pricing_config,
             fuel_type=fuel_type,
             transmissions=transmissions,
             drivetrains=drivetrains,
@@ -365,7 +358,7 @@ class KoreaxClient:
             payload["modelSearch"] = model_search.strip()
 
         raw, rate = await self._call_r4(payload)
-        total, items = parse_search_response(raw, exchange_rate=rate)
+        total, items = parse_search_response(raw, exchange_rate=rate, pricing_config=self._pricing_config)
 
         if reverse_order:
             items = list(reversed(items))
@@ -393,9 +386,10 @@ class KoreaxClient:
         }
 
     async def get_detail(self, car_id: str) -> Optional[KoreaxCarDetail]:
+        await self.refresh_metadata()
         resp = await self._get(f"{CATALOG_URL}/{str(car_id).strip()}")
         html = resp.content.decode("utf-8", errors="replace")
-        return parse_detail_html(html, car_id=str(car_id).strip())
+        return parse_detail_html(html, car_id=str(car_id).strip(), pricing_config=self._pricing_config)
 
     async def cache_image(
         self,

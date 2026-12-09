@@ -15,7 +15,7 @@ from .constants import (
     translate_option_code,
 )
 from .models import KoreaxCarDetail, KoreaxCarSummary, KoreaxPhotoRef
-from .pricing import api_price_to_final_eur
+from .pricing import PricingConfig, api_price_to_final_eur
 
 ENCAR_PIC_BASE = "https://ci.encar.com"
 DETAIL_URL_BASE = "https://koreax.de/catalog"
@@ -69,7 +69,11 @@ def parse_rsc_json(raw_text: str) -> dict[str, Any]:
     raise ValueError("Keine JSON-Payload in Server-Action-Antwort gefunden.")
 
 
-def parse_search_response(raw_text: str, exchange_rate: float) -> tuple[int, list[KoreaxCarSummary]]:
+def parse_search_response(
+    raw_text: str,
+    exchange_rate: float,
+    pricing_config: Optional[PricingConfig] = None,
+) -> tuple[int, list[KoreaxCarSummary]]:
     """Parse R4 Server Action payload into (total_count, list[KoreaxCarSummary])."""
     data = parse_rsc_json(raw_text)
     total = int(data.get("Count") or 0)
@@ -95,7 +99,7 @@ def parse_search_response(raw_text: str, exchange_rate: float) -> tuple[int, lis
         elif row.get("Photo"):
             thumb = f"{ENCAR_PIC_BASE}{row['Photo']}001.jpg"
 
-        price_info = api_price_to_final_eur(row.get("Price"), exchange_rate)
+        price_info = api_price_to_final_eur(row.get("Price"), exchange_rate, pricing_config)
 
         items.append(
             KoreaxCarSummary(
@@ -195,7 +199,11 @@ def _extract_balanced_json(text: str, start_brace: int) -> Optional[str]:
     return None
 
 
-def parse_detail_html(html: str, car_id: str) -> Optional[KoreaxCarDetail]:
+def parse_detail_html(
+    html: str,
+    car_id: str,
+    pricing_config: Optional[PricingConfig] = None,
+) -> Optional[KoreaxCarDetail]:
     """Extract embedded SSR initialData & initialRate from koreax.de/catalog/<id>."""
     if not html or len(html) < 500:
         return None
@@ -234,7 +242,7 @@ def parse_detail_html(html: str, car_id: str) -> Optional[KoreaxCarDetail]:
     title_m = re.search(r"<title>(.*?)</title>", html, re.S | re.I)
     title = re.sub(r"\s*\|\s*KoreaX\s*$", "", title_m.group(1)).strip() if title_m else f"{mfr} {model} {badge}".strip()
 
-    price_info = api_price_to_final_eur(ad.get("price"), exchange_rate)
+    price_info = api_price_to_final_eur(ad.get("price"), exchange_rate, pricing_config)
 
     # Options
     option_codes: list[str] = []

@@ -6,7 +6,7 @@ from src.constants import resolve_option_codes
 from src.cron_cache import KoreaxCronCache
 from src.models import KoreaxCarSummary
 from src.parser import parse_detail_html, parse_facets_response, parse_search_response
-from src.pricing import api_price_to_final_eur, final_eur_to_api_price
+from src.pricing import api_price_to_final_eur, extract_pricing_config_from_js, final_eur_to_api_price
 from src.query_builder import build_encar_query
 
 
@@ -29,6 +29,25 @@ def test_exact_landed_pricing():
     # Inverse check
     api_back = final_eur_to_api_price(22200, 1435.97)
     assert abs(api_back - 1890) <= 15
+
+    # Dynamic JS bundle pricing extraction (simulating altered KoreaX fees)
+    sample_js = (
+        'a.d(r,{Dh:function(){return g},NU:function(){return t},Vk:function(){return c},jB:function(){return s}});'
+        'let t=900,s=12e4,c=[111,9999],d={RATE:.007,BASE:25},g=2600,'
+        'S={FIRST_PERCENTAGE:.1,SECOND_PERCENTAGE:.19,FLAT_SURCHARGE:2500,'
+        'LOW_PRICE_TIERS:[{UP_TO_EUR:15e3,EXTRA_EUR:1200},{UP_TO_EUR:20e3,EXTRA_EUR:600}]}'
+    )
+    cfg = extract_pricing_config_from_js(sample_js)
+    assert cfg is not None
+    assert cfg.source == "live_js"
+    assert cfg.port_to_registration_eur == 2600
+    assert cfg.flat_surcharge == 2500.0
+    assert cfg.surcharge_rate == 0.007
+    assert cfg.min_api_price == 900
+    assert cfg.price_on_request_port_eur == 120000
+    assert cfg.reserved_prices == [111, 9999]
+    dyn_res = api_price_to_final_eur(1890, 1435.97, config=cfg)
+    assert dyn_res["final_price_eur"] is not None and dyn_res["final_price_eur"] > 22200
 
 
 def test_query_builder_and_options():
