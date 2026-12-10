@@ -16,7 +16,7 @@ from PIL import Image
 
 from urllib.parse import quote
 
-from .constants import MODEL_GROUP_ALIASES, SORT_OPTIONS, resolve_option_codes
+from .constants import MODEL_GROUP_ALIASES, SORT_OPTIONS, resolve_drivetrain, resolve_option_codes
 from .models import KoreaxCachedImage, KoreaxCarDetail, KoreaxCarSummary
 from .parser import (
     parse_accident_record,
@@ -25,7 +25,7 @@ from .parser import (
     parse_inspection_report,
     parse_search_response,
 )
-from .pricing import DEFAULT_PRICING_CONFIG, PricingConfig, extract_pricing_config_from_js
+from .pricing import DEFAULT_PRICING_CONFIG, PricingConfig, api_price_to_final_eur, extract_pricing_config_from_js
 from .query_builder import build_encar_query
 
 
@@ -290,6 +290,8 @@ class KoreaxClient:
         sort_by: str = "newest",
         page: int = 1,
         page_size: int = 20,
+        deep_filter: bool = False,
+        max_deep_candidates: int = 20,
     ) -> dict[str, Any]:
         """Run full KoreaX catalog search and filter strictly by German road-ready estimated EUR price."""
         if sort_by not in SORT_OPTIONS:
@@ -298,10 +300,32 @@ class KoreaxClient:
             raise ValueError(f"Ungültige Seitenzahl page={page} (muss >= 1 sein).")
         if page_size < 1 or page_size > 40:
             raise ValueError(f"Ungültige page_size={page_size} (erlaubt: 1..40).")
+        if max_deep_candidates < 1 or max_deep_candidates > 40:
+            raise ValueError(f"Ungültiges max_deep_candidates={max_deep_candidates} (erlaubt: 1..40).")
         if options:
             resolve_option_codes(options, strict=True)
 
         _, _, rate = await self.refresh_metadata()
+
+        # Check minimum possible final EUR price at MIN_API_PRICE before querying R4
+        min_possible = api_price_to_final_eur(
+            self._pricing_config.min_api_price, rate, self._pricing_config
+        ).get("final_price_eur")
+        if max_price_eur is not None and min_possible is not None and max_price_eur < min_possible:
+            return {
+                "total_hits": 0,
+                "portal_raw_hits": 0,
+                "page": page,
+                "page_size": page_size,
+                "raw_count": 0,
+                "returned_count": 0,
+                "price_currency": "EUR (geschätzter Endpreis zugelassen in Deutschland; unverbindlich)",
+                "filter_notes": [
+                    f"KoreaX listet keine Fahrzeuge unter ca. {min_possible} EUR geschätztem Endpreis "
+                    f"(Mindest-Basispreis {self._pricing_config.min_api_price} * 10k KRW)."
+                ],
+                "results": [],
+            }
 
         # Resolve English/German model, generation, configuration, detail_config labels via live facets
         effective_model = model_group
@@ -363,6 +387,8 @@ class KoreaxClient:
                             for d in detail_configs
                         ]
 
+        use_deep = deep_filter and (min_ps is not None or max_ps is not None or bool(drivetrains))
+
         query = build_encar_query(
             manufacturers=manufacturers,
             model_group=effective_model,
@@ -381,7 +407,7 @@ class KoreaxClient:
             pricing_config=self._pricing_config,
             fuel_type=fuel_type,
             transmissions=transmissions,
-            drivetrains=drivetrains,
+            drivetrains=None if use_deep else drivetrains,
             color=color,
             seat_colors=seat_colors,
             options=options,
@@ -395,7 +421,7 @@ class KoreaxClient:
             "query": query,
             "sort": sort_field,
             "offset": offset,
-            "limit": limit,
+            "limit": max_deep_candidates if use_deep else limit,
             "excludeReserved": exclude_reserved,
         }
         if frame_clean:
@@ -406,10 +432,11 @@ class KoreaxClient:
             payload["noRepairs"] = True
         if max_damage_eur is not None:
             payload["maxDamageEur"] = int(max_damage_eur)
-        if min_ps is not None:
-            payload["minPs"] = int(min_ps)
-        if max_ps is not None:
-            payload["maxPs"] = int(max_ps)
+        if not use_deep:
+            if min_ps is not None:
+                payload["minPs"] = int(min_ps)
+            if max_ps is not None:
+                payload["maxPs"] = int(max_ps)
         if max_owners is not None:
             payload["maxOwners"] = int(max_owners)
         if min_seats is not None:
@@ -419,45 +446,121 @@ class KoreaxClient:
         if model_search and model_search.strip():
             payload["modelSearch"] = model_search.strip()
 
-        raw, rate = await self._call_r4(payload)
-        total, items = parse_search_response(raw, exchange_rate=rate, pricing_config=self._pricing_config)
-        raw_count = len(items)
+        def _passes_price(it: KoreaxCarSummary) -> bool:
+            if min_price_eur is None and max_price_eur is None:
+                return True
+            if it.final_price_eur is None:
+                return False
+            if min_price_eur is not None and it.final_price_eur < min_price_eur:
+                return False
+            if max_price_eur is not None and it.final_price_eur > max_price_eur:
+                return False
+            return True
 
+        # Global ascending sort via tail-offset on descending sort fields (Year / ModifiedDate)
         if reverse_order:
-            items = list(reversed(items))
+            probe_payload = {**payload, "offset": 0, "limit": 1}
+            probe_raw, rate = await self._call_r4(probe_payload)
+            total, _ = parse_search_response(probe_raw, exchange_rate=rate, pricing_config=self._pricing_config)
+            req_limit = payload["limit"]
+            tail_offset = max(0, total - page * req_limit)
+            tail_limit = max(0, min(req_limit, total - (page - 1) * req_limit))
+            if tail_limit <= 0:
+                items = []
+                raw_count = 0
+            else:
+                tail_payload = {**payload, "offset": tail_offset, "limit": tail_limit}
+                raw, rate = await self._call_r4(tail_payload)
+                _, parsed_items = parse_search_response(raw, exchange_rate=rate, pricing_config=self._pricing_config)
+                raw_count = len(parsed_items)
+                items = [it for it in reversed(parsed_items) if _passes_price(it)]
+        else:
+            raw, rate = await self._call_r4(payload)
+            total, parsed_items = parse_search_response(raw, exchange_rate=rate, pricing_config=self._pricing_config)
+            raw_count = len(parsed_items)
+            items = [it for it in parsed_items if _passes_price(it)]
 
-        # Strict post-filter on exact road-ready final_price_eur
-        if min_price_eur is not None or max_price_eur is not None:
-            strict: list[KoreaxCarSummary] = []
-            for it in items:
-                if it.final_price_eur is None:
-                    continue
-                if min_price_eur is not None and it.final_price_eur < min_price_eur:
-                    continue
-                if max_price_eur is not None and it.final_price_eur > max_price_eur:
-                    continue
-                strict.append(it)
-            items = strict
+            # Refill up to 2 extra raw pages if strict EUR price post-filter left page underfilled
+            if (
+                not use_deep
+                and (min_price_eur is not None or max_price_eur is not None)
+                and len(items) < limit
+                and (offset + raw_count) < total
+            ):
+                extra_off = offset + raw_count
+                for _ in range(2):
+                    if len(items) >= limit or extra_off >= total:
+                        break
+                    ref_raw, rate = await self._call_r4({**payload, "offset": extra_off, "limit": limit})
+                    _, ref_items = parse_search_response(ref_raw, exchange_rate=rate, pricing_config=self._pricing_config)
+                    if not ref_items:
+                        break
+                    extra_off += len(ref_items)
+                    raw_count += len(ref_items)
+                    for it in ref_items:
+                        if _passes_price(it):
+                            items.append(it)
+                            if len(items) >= limit:
+                                break
 
         filter_notes: list[str] = []
+        deep_filter_info: Optional[dict[str, Any]] = None
+
+        if use_deep:
+            candidates = items[:max_deep_candidates]
+            wanted_drives = {resolve_drivetrain(d).upper() for d in (drivetrains or []) if d and d.strip()}
+            matched_deep: list[KoreaxCarSummary] = []
+            for cand in candidates:
+                try:
+                    det = await self.get_detail(cand.car_id, include_history=False)
+                except Exception:
+                    continue
+                if min_ps is not None and (det.power_ps is None or det.power_ps < min_ps):
+                    continue
+                if max_ps is not None and (det.power_ps is None or det.power_ps > max_ps):
+                    continue
+                if wanted_drives and (not det.drivetrain or det.drivetrain.upper() not in wanted_drives):
+                    continue
+                matched_deep.append(cand)
+            deep_filter_info = {
+                "enabled": True,
+                "checked_candidates": len(candidates),
+                "total_portal_candidates": total,
+                "matched_count": len(matched_deep),
+                "truncated": total > len(candidates),
+            }
+            items = matched_deep[:limit]
+            if deep_filter_info["truncated"]:
+                filter_notes.append(
+                    f"deep_filter hat {len(candidates)} von {total} Portal-Kandidaten über Detailseiten (vehicleSpecs) "
+                    f"nachgeprüft; weitere Treffer außerhalb dieses Fensters möglich."
+                )
+
         if frame_clean and not (no_damage_cost and no_repairs):
             filter_notes.append(
                 "frame_clean prüft nur tragende Rahmenteile/Struktur, NICHT Unfallfreiheit "
                 "(Außenteil-Reparaturen oder Versicherungsschäden können trotzdem vorliegen)."
             )
-        if min_ps is not None or max_ps is not None or drivetrains:
+        if not use_deep and (min_ps is not None or max_ps is not None or drivetrains):
             filter_notes.append(
                 "PS- und Antriebsfilter wirken auf den Suchindex (R4); Fahrzeuge ohne dort indizierten "
-                "PS-/Antriebswert werden ausgeblendet, obwohl die Detailseite (vehicleSpecs) diese Werte ggf. anzeigt."
+                "PS-/Antriebswert werden ausgeblendet. Für Nachprüfung über Detaildaten deep_filter=True setzen."
+            )
+        if min_price_eur is not None or max_price_eur is not None:
+            filter_notes.append(
+                f"portal_raw_hits ({total}) ist der Rohzähler des Suchindex (KRW-Näherung); "
+                "results enthält ausschließlich exakt geprüfte EUR-Endpreistreffer."
             )
 
         return {
             "total_hits": total,
+            "portal_raw_hits": total,
             "page": page,
             "page_size": limit,
             "raw_count": raw_count,
             "returned_count": len(items),
             "price_currency": "EUR (geschätzter Endpreis zugelassen in Deutschland; unverbindlich)",
+            "deep_filter_info": deep_filter_info,
             "filter_notes": filter_notes,
             "results": items,
         }
@@ -497,7 +600,12 @@ class KoreaxClient:
             raise KoreaxApiError("upstream_error", f"Netzwerkfehler zu koreax.de: {exc}") from exc
 
         html = resp.content.decode("utf-8", errors="replace")
-        detail = parse_detail_html(html, car_id=cid, pricing_config=self._pricing_config)
+        detail = parse_detail_html(
+            html,
+            car_id=cid,
+            pricing_config=self._pricing_config,
+            include_history=include_history,
+        )
         if not detail:
             raise KoreaxApiError("not_found", f"Fahrzeug {cid} nicht gefunden oder ungültige Detailseite.", 404)
         if not include_history:

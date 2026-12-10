@@ -116,6 +116,8 @@ async def koreax_search(
     sort_by: str = "newest",
     page: int = 1,
     page_size: int = 20,
+    deep_filter: bool = False,
+    max_deep_candidates: int = 20,
 ) -> str:
     """
     Durchsucht koreax.de nach Fahrzeugen mit sämtlichen Filtern.
@@ -149,6 +151,8 @@ async def koreax_search(
     - exclude_reserved: True blendet Platzhalterpreise (111/222/9999) aus.
     - sort_by: 'newest', 'oldest', 'price_asc', 'price_desc', 'year_desc', 'year_asc', 'mileage_asc', 'mileage_desc'.
     - page / page_size: Paginierung (page >= 1, page_size 1..40).
+    - deep_filter: True prüft bei PS-/Antriebsfiltern bis zu max_deep_candidates Treffer über Detailseiten (vehicleSpecs) nach, falls der Suchindex PS/Antrieb nicht indiziert hat.
+    - max_deep_candidates: Maximale Kandidatenprüfung bei deep_filter=True (1..40, Standard 20).
     """
     try:
         res = await client.search(
@@ -186,6 +190,8 @@ async def koreax_search(
             sort_by=sort_by,
             page=page,
             page_size=page_size,
+            deep_filter=deep_filter,
+            max_deep_candidates=max_deep_candidates,
         )
     except ValueError as exc:
         return json.dumps({"error_type": "validation_error", "error": str(exc)}, ensure_ascii=False)
@@ -489,11 +495,13 @@ async def koreax_check_new_listings(
 
     scanned_count = len(deduped)
     coverage_complete = scanned_count >= total_hits
+    has_price_filter = min_price_eur is not None or max_price_eur is not None
+    raw_hint = " (Portal-Rohzähler = KRW-Näherung)" if has_price_filter else ""
     coverage_warning = (
         None
         if coverage_complete
         else (
-            f"Es wurden nur {scanned_count} von {total_hits} passenden Fahrzeugen "
+            f"Es wurden nur {scanned_count} von {total_hits}{raw_hint} Fahrzeugen "
             f"(neueste {max_pages_to_scan} Seite(n)) geprüft. Ältere Inserate oder Preisänderungen "
             f"außerhalb dieses Fensters werden nicht erfasst – ggf. Suchfilter verfeinern oder max_pages_to_scan erhöhen."
         )
@@ -503,6 +511,7 @@ async def koreax_check_new_listings(
         {
             "job_id": job_id,
             "total_matching_now": total_hits,
+            "portal_raw_hits": total_hits,
             "scanned_latest": scanned_count,
             "pages_scanned": pages_actually_scanned,
             "coverage_complete": coverage_complete,

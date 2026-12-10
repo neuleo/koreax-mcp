@@ -218,6 +218,7 @@ def parse_detail_html(
     html: str,
     car_id: str,
     pricing_config: Optional[PricingConfig] = None,
+    include_history: bool = True,
 ) -> Optional[KoreaxCarDetail]:
     """Extract embedded SSR initialData & initialRate from koreax.de/catalog/<id>."""
     if not html or len(html) < 500:
@@ -328,27 +329,35 @@ def parse_detail_html(
     disp_raw = spec.get("displacementCc") or spec.get("displacement")
     drivetrain_raw = vehicle_specs.get("driveType") or spec.get("drivetrain")
 
-    # Parse embedded SSR inspection & insuranceRecord if present
+    # Parse embedded SSR inspection & insuranceRecord if requested
     history_sources = KoreaxHistorySources()
     accident_history = None
     inspection_report = None
     vin_val = car.get("vin")
 
-    ssr_insp = initial_data.get("inspection")
-    if isinstance(ssr_insp, dict) and (ssr_insp.get("master") or ssr_insp.get("outers") is not None):
-        inspection_report = parse_inspection_report(ssr_insp)
-        if inspection_report.vin and not vin_val:
-            vin_val = inspection_report.vin
-        history_sources.inspection_status = "available"
-        history_sources.inspection_source = "koreax_ssr"
-        history_sources.inspection_date = (ssr_insp.get("master") or {}).get("registrationDate")
+    if include_history:
+        ssr_insp = initial_data.get("inspection")
+        if isinstance(ssr_insp, dict) and (ssr_insp.get("master") or ssr_insp.get("outers") is not None):
+            inspection_report = parse_inspection_report(ssr_insp)
+            if inspection_report.vin and not vin_val:
+                vin_val = inspection_report.vin
+            history_sources.inspection_status = "available"
+            history_sources.inspection_source = "koreax_ssr"
+            history_sources.inspection_date = (ssr_insp.get("master") or {}).get("registrationDate")
 
-    ssr_rec = initial_data.get("insuranceRecord")
-    if isinstance(ssr_rec, dict) and ssr_rec.get("openData") is not None:
-        accident_history = parse_accident_record(ssr_rec, exchange_rate=exchange_rate)
-        history_sources.record_status = "available"
-        history_sources.record_source = "koreax_ssr"
-        history_sources.record_date = ssr_rec.get("regDate")
+        ssr_rec = initial_data.get("insuranceRecord")
+        if isinstance(ssr_rec, dict) and ssr_rec.get("openData") is not None:
+            accident_history = parse_accident_record(ssr_rec, exchange_rate=exchange_rate)
+            history_sources.record_status = "available"
+            history_sources.record_source = "koreax_ssr"
+            history_sources.record_date = ssr_rec.get("regDate")
+    else:
+        history_sources.inspection_status = "skipped_by_request"
+        history_sources.record_status = "skipped_by_request"
+        history_sources.note = (
+            "Inspektions- und Schadenshistorie wegen include_history=False nicht geladen. "
+            "Dies bedeutet NICHT Unfallfreiheit."
+        )
 
     return KoreaxCarDetail(
         car_id=str(car_id),
@@ -405,21 +414,28 @@ def parse_accident_record(rec: dict[str, Any], exchange_rate: float) -> KoreaxAc
             uninsured.append(str(rec[k]))
 
     accidents: list[KoreaxAccidentEntry] = []
+    repair_sum_all_krw = 0
+    benefit_sum_all_krw = 0
     for acc in sorted(rec.get("accidents") or [], key=lambda x: str(x.get("date") or ""), reverse=True):
         acc_type = ACCIDENT_TYPE_MAP.get(str(acc.get("type") or ""), f"Typ {acc.get('type')}")
-        # Encar insuranceBenefit is the insurance payout; if 0 while labor/part/paint > 0, sum them
-        total_krw = acc.get("insuranceBenefit")
-        if not total_krw:
-            parts_sum = sum(int(acc.get(f) or 0) for f in ("partCost", "laborCost", "paintingCost"))
-            total_krw = parts_sum if parts_sum > 0 else 0
+        parts_krw = int(acc.get("partCost") or 0)
+        labor_krw = int(acc.get("laborCost") or 0)
+        painting_krw = int(acc.get("paintingCost") or 0)
+        repair_sum_krw = parts_krw + labor_krw + painting_krw
+        benefit_krw = int(acc.get("insuranceBenefit") or 0)
+
+        repair_sum_all_krw += repair_sum_krw
+        benefit_sum_all_krw += benefit_krw
+
         accidents.append(
             KoreaxAccidentEntry(
                 date=str(acc.get("date") or ""),
                 accident_type=acc_type,
-                total_cost_eur=_krw_to_eur(total_krw, exchange_rate),
-                parts_cost_eur=_krw_to_eur(acc.get("partCost"), exchange_rate),
-                labor_cost_eur=_krw_to_eur(acc.get("laborCost"), exchange_rate),
-                painting_cost_eur=_krw_to_eur(acc.get("paintingCost"), exchange_rate),
+                repair_cost_sum_eur=_krw_to_eur(repair_sum_krw, exchange_rate),
+                insurance_benefit_eur=_krw_to_eur(benefit_krw, exchange_rate),
+                parts_cost_eur=_krw_to_eur(parts_krw, exchange_rate),
+                labor_cost_eur=_krw_to_eur(labor_krw, exchange_rate),
+                painting_cost_eur=_krw_to_eur(painting_krw, exchange_rate),
             )
         )
 
@@ -431,6 +447,8 @@ def parse_accident_record(rec: dict[str, Any], exchange_rate: float) -> KoreaxAc
         other_accident_count=int(rec.get("otherAccidentCnt") or 0),
         my_accident_cost_eur=_krw_to_eur(rec.get("myAccidentCost"), exchange_rate),
         other_accident_cost_eur=_krw_to_eur(rec.get("otherAccidentCost"), exchange_rate),
+        repair_cost_sum_total_eur=_krw_to_eur(repair_sum_all_krw, exchange_rate),
+        insurance_benefit_sum_eur=_krw_to_eur(benefit_sum_all_krw, exchange_rate),
         owner_change_count=rec.get("ownerChangeCnt"),
         owner_change_dates=[str(d) for d in (rec.get("ownerChanges") or [])],
         total_loss_count=int(rec.get("totalLossCnt") or 0),

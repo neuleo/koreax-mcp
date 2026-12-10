@@ -64,7 +64,8 @@ class KoreaxCachedImage(BaseModel):
 class KoreaxAccidentEntry(BaseModel):
     date: str
     accident_type: str
-    total_cost_eur: Optional[int] = None
+    repair_cost_sum_eur: Optional[int] = None
+    insurance_benefit_eur: Optional[int] = None
     parts_cost_eur: Optional[int] = None
     labor_cost_eur: Optional[int] = None
     painting_cost_eur: Optional[int] = None
@@ -94,6 +95,8 @@ class KoreaxAccidentHistory(BaseModel):
     other_accident_count: int = 0
     my_accident_cost_eur: Optional[int] = None
     other_accident_cost_eur: Optional[int] = None
+    repair_cost_sum_total_eur: Optional[int] = None
+    insurance_benefit_sum_eur: Optional[int] = None
     owner_change_count: Optional[int] = None
     owner_change_dates: list[str] = Field(default_factory=list)
     total_loss_count: int = 0
@@ -102,13 +105,20 @@ class KoreaxAccidentHistory(BaseModel):
     commercial_or_rental_flag: Optional[bool] = None
     uninsured_periods: list[str] = Field(default_factory=list)
     accidents: list[KoreaxAccidentEntry] = Field(default_factory=list)
+    aggregation_note: str = (
+        "my_accident_cost_eur / other_accident_cost_eur entsprechen bei Encar/CarHistory der Summe der "
+        "Reparaturpositionen (Teile + Arbeit + Lack = repair_cost_sum_eur), während insurance_benefit_eur "
+        "die jeweilige Versicherungsleistung (insuranceBenefit) darstellt und z. B. durch Selbstbeteiligung "
+        "oder nicht aufgeschlüsselte Nebenkosten abweichen kann. Einträge mit 0 € sind gemeldete Vorgänge "
+        "ohne bezifferte Abrechnung; leichte Rundungsdifferenzen (~1 €) entstehen bei Einzelumrechnung KRW→EUR."
+    )
 
 
 class KoreaxHistorySources(BaseModel):
-    inspection_status: str = "missing"  # available, missing, fetch_failed
+    inspection_status: str = "missing"  # available, missing, unavailable, skipped_by_request
     inspection_source: Optional[str] = None  # koreax_ssr, encar_readside_api
     inspection_date: Optional[str] = None
-    record_status: str = "missing"  # available, missing, fetch_failed
+    record_status: str = "missing"  # available, missing, unavailable, skipped_by_request
     record_source: Optional[str] = None  # koreax_ssr, encar_readside_api
     record_date: Optional[str] = None
     note: str = (

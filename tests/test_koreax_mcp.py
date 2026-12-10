@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from src.client import KoreaxClient
-from src.constants import resolve_option_codes
+from src.constants import resolve_option_codes, resolve_seat_color
 from src.cron_cache import KoreaxCronCache
 from src.models import KoreaxCarSummary
 from src.parser import (
@@ -68,7 +68,9 @@ def test_query_builder_and_options():
     with pytest.raises(ValueError):
         resolve_option_codes(["NICHT_EXISTIERENDE_OPTION_123"], strict=True)
 
-    # Alias matching ('1er' -> '1-Series')
+    # Alias matching ('1er' -> '1-Series') & seat color 'Blau' -> '청색 계열'
+    assert resolve_seat_color("Blau") == "청색 계열"
+    assert resolve_seat_color("Grün") == "녹색 계열"
     bmw_facets = [{"value": "1시리즈", "label": "1-Series", "count": 299}, {"value": "5시리즈", "label": "5-Series", "count": 500}]
     assert KoreaxClient._match_facet_value(bmw_facets, "1er", strict=True) == "1시리즈"
     with pytest.raises(ValueError):
@@ -134,6 +136,18 @@ def test_parsers():
     assert det.option_codes == ["010", "082"]
     assert det.options[0].code == "010" and det.options[0].title == "Schiebedach"
 
+    sample_html_with_history = '''
+    <html><head><title>BMW 6er aus Korea | KoreaX</title></head><body>
+    <script>self.__next_f.push([1,"{\\"initialRate\\":1435.97,\\"initialData\\":{\\"car\\":{\\"spec\\":{\\"mileage\\":71442,\\"bodyName\\":\\"Sportwagen\\",\\"fuelName\\":\\"가솔린\\",\\"colorName\\":\\"쥐색\\",\\"seatCount\\":4,\\"transmissionName\\":\\"오토\\",\\"displacement\\":2979},\\"category\\":{\\"manufacturerName\\":\\"BMW\\",\\"modelGroupName\\":\\"6시리즈\\",\\"gradeName\\":\\"640i\\",\\"yearMonth\\":201211},\\"advertisement\\":{\\"price\\":850},\\"manage\\":{\\"viewCount\\":28},\\"options\\":[{\\"code\\":\\"010\\",\\"title\\":\\"Schiebedach\\",\\"category\\":\\"exterior\\"}],\\"photos\\":[{\\"type\\":\\"OUTER\\",\\"path\\":\\"/carpicture01/pic/2_001.jpg\\"}]},\\"inspection\\":{\\"master\\":{\\"accdient\\":false,\\"simpleRepair\\":true,\\"detail\\":{\\"vin\\":\\"WBA6A010XDDY66791\\"}},\\"outers\\":[]},\\"insuranceRecord\\":{\\"openData\\":true,\\"myAccidentCnt\\":1,\\"otherAccidentCnt\\":0,\\"myAccidentCost\\":2000000,\\"otherAccidentCost\\":0,\\"accidents\\":[{\\"date\\":\\"2024-01-01\\",\\"type\\":\\"1\\",\\"partCost\\":1000000,\\"laborCost\\":500000,\\"paintingCost\\":500000,\\"insuranceBenefit\\":2200000}]}}}"])</script>
+    </body></html>
+    '''
+    det_no_hist = parse_detail_html(sample_html_with_history, "99999", include_history=False)
+    assert det_no_hist is not None
+    assert det_no_hist.accident_history is None
+    assert det_no_hist.inspection_report is None
+    assert det_no_hist.history_sources.inspection_status == "skipped_by_request"
+    assert det_no_hist.history_sources.record_status == "skipped_by_request"
+
     # Test accident record & inspection parser
     rec = parse_accident_record(
         {
@@ -149,7 +163,7 @@ def test_parsers():
                 {
                     "type": "1",
                     "date": "2025-07-19",
-                    "insuranceBenefit": 2871940,
+                    "insuranceBenefit": 3159134,
                     "partCost": 717985,
                     "laborCost": 1435970,
                     "paintingCost": 717985,
@@ -160,9 +174,14 @@ def test_parsers():
     )
     assert rec.my_accident_count == 1
     assert rec.my_accident_cost_eur == 2000
+    assert rec.repair_cost_sum_total_eur == 2000
+    assert rec.insurance_benefit_sum_eur == 2200
     assert rec.commercial_or_rental_flag is True
     assert rec.accidents[0].accident_type == "Eigenschaden (Kasko)"
     assert rec.accidents[0].parts_cost_eur == 500
+    assert rec.accidents[0].repair_cost_sum_eur == 2000
+    assert rec.accidents[0].insurance_benefit_eur == 2200
+    assert "repair_cost_sum_eur" in rec.aggregation_note
 
     insp = parse_inspection_report(
         {

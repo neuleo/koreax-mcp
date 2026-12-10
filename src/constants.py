@@ -295,7 +295,10 @@ SEAT_COLORS_KR_TO_DE: dict[str, str] = {
     "회색 계열": "Grau",
     "빨간색 계열": "Rot",
     "흰색 계열": "Weiß",
-    "파란색 계열": "Blau",
+    "청색 계열": "Blau",
+    "녹색 계열": "Grün",
+    "주황색 계열": "Orange",
+    "노란색 계열": "Gelb",
     "기타": "Sonstige",
 }
 
@@ -311,7 +314,15 @@ SEAT_COLOR_ALIASES_TO_KR: dict[str, str] = {
     "red": "빨간색 계열",
     "weiß": "흰색 계열",
     "weiss": "흰색 계열",
-    "blau": "파란색 계열",
+    "white": "흰색 계열",
+    "blau": "청색 계열",
+    "blue": "청색 계열",
+    "grün": "녹색 계열",
+    "gruen": "녹색 계열",
+    "green": "녹색 계열",
+    "orange": "주황색 계열",
+    "gelb": "노란색 계열",
+    "yellow": "노란색 계열",
 }
 
 SORT_OPTIONS: dict[str, tuple[str, bool]] = {
